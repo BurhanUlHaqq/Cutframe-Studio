@@ -14,10 +14,11 @@ export function formatSourceTimestamp(milliseconds) {
     ? `.${String(fraction).padStart(3, "0").replace(/0+$/, "")}` : ""}`;
 }
 
-export default function SourceRangeOptions({ value, onChange, highlights, errors = {}, download = false }) {
+export default function SourceRangeOptions({ value, onChange, highlights, errors = {}, download = false, soundtrack = "", children }) {
   const id = useId();
   const details = useRef(null);
-  const hasError = Boolean(errors.source_start || errors.source_end);
+  const hasError = Boolean(errors.source_start || errors.source_end ||
+    Object.keys(errors).some((key) => key.startsWith("music_") || key === "source_volume"));
   const sourceStart = value.source_start || "";
   const sourceEnd = value.source_end || "";
 
@@ -31,7 +32,9 @@ export default function SourceRangeOptions({ value, onChange, highlights, errors
   return (
     <details className="advanced source-range-options" ref={details}>
       <summary>Advanced options <ChevronDown size={15} aria-hidden="true" />
-        {(sourceStart || sourceEnd) && <span className="language-selection">Source range set</span>}
+        {(sourceStart || sourceEnd || soundtrack) && <span className="language-selection">
+          {[sourceStart || sourceEnd ? "Source range set" : "", soundtrack].filter(Boolean).join(" · ")}
+        </span>}
       </summary>
       <fieldset className="control-group">
         <legend>Source timestamps</legend>
@@ -54,6 +57,7 @@ export default function SourceRangeOptions({ value, onChange, highlights, errors
           {" Use H:MM:SS, M:SS, or seconds. Leave both blank to use the whole source."}
         </small>
       </fieldset>
+      {children}
     </details>
   );
 }

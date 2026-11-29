@@ -1,6 +1,8 @@
 from django.urls import include, path
 
-from . import library, views
+from downloads.urls import music_patterns
+
+from . import library, music_views, views
 
 urlpatterns = [
     path("api/health/", views.health, name="health"),
@@ -19,6 +21,14 @@ urlpatterns = [
     path("api/library/", library.library, name="render_library"),
     path("api/library/delete/", library.delete_renders, name="delete_renders"),
     path("api/library/clear-work/", library.delete_renders, {"work_only": True}, name="clear_render_work"),
+    path("api/music/", music_views.library, name="music_library"),
+    path("api/music/imports/", include((music_patterns, "music_imports"))),
+    path("api/music/upload/", music_views.upload, name="music_upload"),
+    path("api/music/<uuid:track_id>/edit/", music_views.edit, name="music_edit"),
+    path("api/music/<uuid:track_id>/delete/", music_views.delete, name="music_delete"),
+    path("api/music/<uuid:track_id>/audio/", music_views.audio, name="music_audio"),
+    path("api/music/<uuid:track_id>/favorite/", music_views.favorite, name="music_favorite"),
+    path("api/music/<uuid:track_id>/cover/", music_views.cover, name="music_cover"),
     path("api/jobs/", views.jobs, name="jobs"),
     path("api/jobs/upload/", views.upload_job, name="upload_job"),
     path("api/jobs/<uuid:job_id>/", views.detail, name="detail"),

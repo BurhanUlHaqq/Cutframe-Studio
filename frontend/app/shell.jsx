@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Clapperboard, Download, LibraryBig, Plus, Scissors, Send, Settings } from "lucide-react";
+import { ChevronDown, ChevronRight, Clapperboard, Download, LibraryBig, Music2, Plus, Scissors, Send, Settings } from "lucide-react";
 import { settingsSections, useSettingsSection } from "./settings/sections";
 
 export default function Shell({ children }) {
@@ -34,6 +34,10 @@ export default function Shell({ children }) {
           <Link href="/library" className={onLibrary || onRender ? "nav-item current" : "nav-item"}
             aria-current={onLibrary ? "page" : undefined}>
             <LibraryBig size={18} aria-hidden="true" /><span>Library</span>
+          </Link>
+          <Link href="/music" className={pathname === "/music" ? "nav-item current" : "nav-item"}
+            aria-current={pathname === "/music" ? "page" : undefined}>
+            <Music2 size={18} aria-hidden="true" /><span>Music</span>
           </Link>
           <Link href="/downloads" className={onDownloads ? "nav-item current" : "nav-item"}
             aria-current={onDownloads ? "page" : undefined}>

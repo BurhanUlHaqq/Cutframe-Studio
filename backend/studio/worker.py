@@ -9,6 +9,7 @@ from filelock import FileLock
 from shorts_generator import generate_shorts
 from shorts_generator.control import RenderCancelled
 from shorts_generator.edit_styles import STYLES
+from shorts_generator.local.audio_mix import AudioMixError
 from shorts_generator.local.llm import RankingConfigurationError
 from shorts_generator.local.media import InvalidSourceVideo
 from shorts_generator.pipeline import NoMatchingHighlights
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 def failure_message(stage, exc):
-    if isinstance(exc, (RankingConfigurationError, InvalidSourceVideo, NoMatchingHighlights)):
+    if isinstance(exc, (RankingConfigurationError, InvalidSourceVideo, NoMatchingHighlights, AudioMixError)):
         return str(exc)
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     if status in (401, 403):
@@ -220,6 +221,10 @@ def process_next_job():
             def export_progress(step, index, total, event):
                 if step == "prepare":
                     report("export", 92 + 4 * (index - 1) // total, f"Preparing video {index} of {total} for export", event=event)
+                elif step == "audio":
+                    action = "Removing audio from" if job.audio_settings.get("music_mode") == "mute" else "Mixing audio for"
+                    report("export", 92 + 4 * (index - 1) // total,
+                           f"{action} video {index} of {total}", event=event)
                 else:
                     report("export", 97 + 2 * (index - 1) // total, f"Writing ZIP · video {index} of {total}", event=event)
 

@@ -301,6 +301,10 @@ export default function RenderDetails({ id }) {
               {job.source_start_ms != null && job.source_end_ms != null && <p>
                 Source range {formatSourceTimestamp(job.source_start_ms)}–{formatSourceTimestamp(job.source_end_ms)}
               </p>}
+              {job.audio_settings?.music_mode === "mute" && <p>Silent export</p>}
+              {job.audio_settings?.track_title && <p>
+                {job.audio_settings.music_mode === "replace" ? "Music only" : "Music mix"} · {job.audio_settings.track_title}
+              </p>}
               {job.source_render_id && <Link className="render-source-link" href={`/jobs/${job.source_render_id}`}>View source render</Link>}
             </div>
           </div>

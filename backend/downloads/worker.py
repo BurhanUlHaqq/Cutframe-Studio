@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import re
 import shutil
 import subprocess
 import time
@@ -16,10 +17,12 @@ from filelock import FileLock
 from shorts_generator.local.network import PlatformDownloader
 from shorts_generator.local.media import InvalidSourceVideo, inspect_local_video
 from shorts_generator.local.sections import extract_section, video_within_8k
+from studio.music import UPLOAD_LIMIT, MusicError, track_file, track_lock
 from yt_dlp.utils import DownloadError
 
 from .models import Download
-from .sources import FILE_LIMIT, PLAYLIST_LIMIT, PLAYLISTS, SOURCES, normalize_source
+from .music import SIZE_MESSAGE, describe_track, duration_issue, reusable_track, saved_track
+from .sources import FILE_LIMIT, MUSIC_OUTPUT, PLAYLIST_LIMIT, PLAYLISTS, SOURCES, normalize_source
 
 
 LOG = logging.getLogger(__name__)
@@ -85,7 +88,8 @@ class Progress:
         self.queue = Download.objects.filter(pk=job.pk, status=Status.RUNNING)
         self.parent = Download.objects.filter(pk=job.parent_id, status=Status.RUNNING) if job.parent_id else None
         self.prefix = prefix
-        self.audio_only = job.output == "mp3"
+        self.music = job.output == MUSIC_OUTPUT
+        self.audio_only = self.music or job.output == "mp3"
         self.parts = {}
         self.checked_at = 0.0
 
@@ -110,8 +114,8 @@ class Progress:
         total = max(received, data.get("total_bytes") or data.get("total_bytes_estimate") or 0)
         self.parts[data.get("filename", "")] = (received, total)
         transferred = sum(part[0] for part in self.parts.values())
-        if transferred > FILE_LIMIT:
-            raise DownloadLimit
+        if transferred > (UPLOAD_LIMIT if self.music else FILE_LIMIT):
+            raise DownloadLimit(SIZE_MESSAGE if self.music else FILE_SIZE_MESSAGE)
         now = time.monotonic()
         if now - self.checked_at < 0.5 and data["status"] == "downloading":
             return
@@ -122,7 +126,8 @@ class Progress:
 
     def processing(self, data):
         if data.get("status") == "started":
-            activity = "Converting audio to MP3" if self.audio_only else "Combining video and audio"
+            activity = ("Preparing library audio" if self.music else
+                        "Converting audio to MP3" if self.audio_only else "Combining video and audio")
             self.report(activity=activity)
 
 
@@ -130,6 +135,12 @@ def video_filter(info, *, incomplete=False):
     if info.get("live_status") in {"is_live", "is_upcoming", "post_live"} or info.get("is_live"):
         return "Use a finished video or replay."
     return None
+
+
+def music_filter(info, *, incomplete=False):
+    if issue := duration_issue(info):
+        raise MusicError(issue)
+    return video_filter(info, incomplete=incomplete)
 
 
 def provider_options():
@@ -149,7 +160,9 @@ def provider_options():
 
 def fetch_video(job, directory, progress):
     protocol = "[protocol~='^(https?|m3u8_native|http_dash_segments)$']"
-    audio_only = getattr(job, "output", "video") == "mp3"
+    output_kind = getattr(job, "output", "video")
+    music = output_kind == MUSIC_OUTPUT
+    audio_only = music or output_kind == "mp3"
     if getattr(job, "source_start_ms", None) is not None:
         progress.report(activity="Finding the selected section")
         output = directory / ("video.mp3" if audio_only else "video.mp4")
@@ -166,19 +179,25 @@ def fetch_video(job, directory, progress):
         )
         return info, output
     selector = f"ba{protocol}/b{protocol}" if audio_only else f"bv*{protocol}+ba{protocol}/b{protocol}/bv*{protocol}"
+    segmented_audio = "ba[protocol=m3u8_native]"
+    if music:
+        selector = f"ba[protocol~='^(https?|http_dash_segments)$']/{segmented_audio}"
     resolution = "res" if job.quality == "best" else f"res:{job.quality}"
     options = {
         **provider_options(),
         "format": selector, "format_sort_force": True,
         "format_sort": ["abr", "asr"] if audio_only else [resolution, "vcodec:h264", "acodec:aac"],
         "merge_output_format": "mp4/mkv", "outtmpl": str(directory / "video.%(ext)s"),
-        "noplaylist": True, "playlistend": 1, "match_filter": video_filter, "max_filesize": FILE_LIMIT,
+        "noplaylist": True, "playlistend": 1, "match_filter": music_filter if music else video_filter,
+        "max_filesize": UPLOAD_LIMIT if music else FILE_LIMIT,
         "progress_hooks": [progress.transfer], "postprocessor_hooks": [progress.processing],
     }
+    audio_extension = "m4a" if music else "mp3"
     if audio_only:
         options["postprocessors"] = [
-            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(job.audio_bitrate)}
+            {"key": "FFmpegExtractAudio", "preferredcodec": audio_extension, "preferredquality": str(job.audio_bitrate)}
         ]
+    retry_segmented = False
     with PlatformDownloader(options, SOURCES[job.platform][1]) as client:
         if not audio_only:
             select = client.build_format_selector(selector)
@@ -188,13 +207,29 @@ def fetch_video(job, directory, progress):
                 return select({**context, "formats": formats})
 
             client.params["format"] = select_within_limit
-        info = client.extract_info(job.source_url, download=True)
+        try:
+            info = client.extract_info(job.source_url, download=True)
+        except DownloadError as exc:
+            if not music or "http error 403" not in str(exc).lower():
+                raise
+            retry_segmented = True
+    if retry_segmented:
+        progress.report(activity="Trying YouTube's segmented audio stream")
+        remove_files(job)
+        directory.mkdir(parents=True, exist_ok=True)
+        progress.parts.clear()
+        with PlatformDownloader({**options, "format": segmented_audio}, SOURCES[job.platform][1]) as client:
+            info = client.extract_info(job.source_url, download=True)
     if not isinstance(info, dict) or "entries" in info or video_filter(info):
         raise DownloadError("Use a finished individual video or replay.")
-    allowed = {".mp3"} if audio_only else VIDEO_EXTENSIONS
+    if music and (issue := duration_issue(info)):
+        raise MusicError(issue)
+    allowed = {f".{audio_extension}"} if audio_only else VIDEO_EXTENSIONS
     for path in directory.glob("video.*"):
         if path.suffix in allowed and not path.is_symlink() and path.is_file() and path.stat().st_size > 0:
             return info, path
+    if music:
+        raise MusicError("YouTube did not provide an audio file within the 100 MB limit.")
     raise DownloadError("No downloadable media file was returned.")
 
 
@@ -241,7 +276,10 @@ def discover_playlist(job):
     for position, entry in enumerate(entries[:PLAYLIST_LIMIT], start=job.playlist_start):
         entry = entry if isinstance(entry, dict) else {}
         try:
-            url, platform = normalize_source(entry.get("url"))
+            candidate = entry.get("url")
+            if job.platform == "YouTube" and isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate):
+                candidate = f"https://www.youtube.com/watch?v={candidate}"
+            url, platform = normalize_source(candidate)
             if platform != job.platform:
                 raise ValueError
             status, activity = Status.QUEUED, "Waiting for playlist item."
@@ -265,8 +303,8 @@ def discover_playlist(job):
 
 def failure_message(exc):
     if isinstance(exc, DownloadLimit):
-        return FILE_SIZE_MESSAGE
-    if isinstance(exc, InvalidSourceVideo):
+        return str(exc) or FILE_SIZE_MESSAGE
+    if isinstance(exc, (InvalidSourceVideo, MusicError)):
         return str(exc)
     message = str(exc).lower()
     if "live" in message or "finished" in message:
@@ -305,13 +343,50 @@ def finish_cancelled(job):
     update(queue, status=Status.CANCELLED, bytes_received=0, bytes_expected=0, activity="Download stopped.")
 
 
+def finish_music_import(progress, track, *, path=None):
+    moved = None
+    with track_lock(track.pk):
+        if path is None and not reusable_track(track):
+            return False
+        try:
+            with transaction.atomic():
+                if progress.parent is not None and progress.parent.select_for_update().first() is None:
+                    raise StopDownload
+                if path is not None:
+                    destination = track_file(track.pk)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    path.replace(destination)
+                    moved = destination
+                    if track._state.adding:
+                        track.save(force_insert=True)
+                    else:
+                        track.save(update_fields=["duration", "bytes"])
+                progress.report(status=Status.COMPLETE, title=track.title, extension="m4a", duration=track.duration,
+                                bytes_received=track.bytes, bytes_expected=track.bytes,
+                                activity="Added to Music Library" if path is not None else "Already in Music Library")
+        except BaseException:
+            if moved is not None:
+                moved.unlink(missing_ok=True)
+            raise
+    return True
+
+
 def run_media(job, prefix=""):
     progress = Progress(job, prefix)
     directory = asset_directory(job)
     try:
+        track = saved_track(job) if progress.music else None
+        if track and finish_music_import(progress, track):
+            discard_incomplete(job)
+            return
         remove_files(job)
         directory.mkdir(parents=True)
         info, path = fetch_video(job, directory, progress)
+        if progress.music:
+            progress.report(activity="Adding audio to the Music Library")
+            finish_music_import(progress, describe_track(job, path, info, track), path=path)
+            discard_incomplete(job)
+            return
         progress.report(activity="Checking the finished file")
         size = path.stat().st_size
         if size > FILE_LIMIT:
@@ -353,8 +428,9 @@ def run_playlist(job):
         total = job.items.count()
         ready = job.items.filter(status=Status.COMPLETE).count()
         status = Status.COMPLETE if ready == total else Status.PARTIAL if ready else Status.FAILED
+        items = "tracks in the Music Library" if job.output == MUSIC_OUTPUT else "playlist items"
         if not update(running, status=status, bytes_received=0, bytes_expected=0,
-                      activity=f"{ready} of {total} playlist items ready."):
+                      activity=f"{ready} of {total} {items} ready."):
             raise StopDownload
     except StopDownload:
         finish_cancelled(job)

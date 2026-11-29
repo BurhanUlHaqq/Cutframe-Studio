@@ -12,6 +12,7 @@ from .models import (
     ASPECT_RATIOS, CAPTION_STYLES, DEFAULT_VIRAL_SCORE, EDITING_STYLES, FRAMING_MODES, SOURCE_QUALITIES,
     ClipSelection, StudioMode, HighlightMethod, WorkspacePreferences,
 )
+from .music import RenderMusicForm
 from .uploads import VIDEO_EXTENSIONS, upload_limit
 
 
@@ -63,7 +64,7 @@ class SourceTimestampField(forms.CharField):
             raise forms.ValidationError(str(exc)) from exc
 
 
-class RenderJobForm(RenderOptionsForm):
+class RenderJobForm(RenderOptionsForm, RenderMusicForm):
     source_start = SourceTimestampField()
     source_end = SourceTimestampField()
 
@@ -83,6 +84,10 @@ class RenderJobForm(RenderOptionsForm):
         if data.get("studio_mode") == StudioMode.HIGHLIGHTS or (start is not None and end is not None):
             data.update(clip_count=1, selection_mode=ClipSelection.COUNT, min_clip_seconds=None, max_clip_seconds=None)
         return data
+
+    def render_values(self):
+        data = {key: value for key, value in self.cleaned_data.items() if key not in RenderMusicForm.base_fields}
+        return {**data, "audio_settings": self.soundtrack()}
 
 
 class JobForm(RenderJobForm):

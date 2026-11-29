@@ -66,6 +66,18 @@ The render page shows the worker's current action and estimated progress. Open *
 
 Open a Short Clips render and choose **Create a highlight reel**, or open a Highlights render and choose **Create short clips**. Set the options for the new output and queue it from the same original video. Each render has its own ZIP and can be reviewed or published separately. Cutframe reuses a saved YouTube download when available at the same requested quality. Uploaded videos are copied locally by the worker, so you can remove the source render once the new render has prepared its own copy. A saved transcript is reused when it matches the copied video, language, Whisper model, and voice activity settings. A change to caption styling can use the same word timings.
 
+## Add a soundtrack
+
+Open **Music** in the sidebar to upload, preview, edit, or remove tracks. Cutframe accepts MP3, WAV, FLAC, M4A, AAC, Ogg, Opus, and AIFF files up to 100 MB and 60 minutes. Tracks and their optional artist and credit notes are stored in your workspace.
+
+Choose **YouTube** in the Music Library and paste a public video or playlist link. A link to a video inside a playlist imports that video by default. Enable the linked playlist option to import the collection. Use **Playlist range** to import up to 100 entries at a time. Tracks appear in the library as they finish, and existing imports of the same video are reused. Import history shows each track's result, supports retrying unfinished entries, and offers a ZIP of available playlist tracks. You can also save individual tracks as M4A.
+
+Star tracks to filter the library to **Favorites** and find them at the top of the soundtrack picker. New YouTube imports use the source thumbnail when available. In a track's editor, upload your own JPG, PNG, or WebP cover, remove it, or choose **Use YouTube thumbnail** for an imported track.
+
+In **New render → Advanced options → Soundtrack**, keep the original audio, mix a track with it, replace it with music, or export silence. Mixes support independent levels, ducking under the original audio, a track start offset, an entry delay, an optional play duration, fades, looping, and loudness normalization. Mix settings apply to every clip in a pack or to the whole highlight reel. Captions use the original speech. Select the credit option to include the track attribution in each exported text file.
+
+Cutframe saves the selected audio with the queued render. Removing the track from Music keeps it available for existing renders and their retries.
+
 ## Download videos
 
 Open **Downloader** in the sidebar to save media without starting a render. Paste one link per line and choose **Video** or **MP3 audio**. Video preferences range from 144p to 8K, and the saved file shows its actual dimensions. The downloader keeps the source quality and muxes separate video and audio streams when required. MP3 encoding offers 128, 192, 256, and 320 kbps. Under **Advanced options**, enter a start and end time to save just that section from a seekable individual video as video or MP3. Cutframe reads the required media bytes and the headers and keyframes needed for the cut. Sources that cannot serve a partial request return an error.

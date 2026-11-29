@@ -20,7 +20,7 @@ def inspect_local_video(path, *, require_audio=True):
         raise InvalidSourceVideo("This upload is unavailable. Start a new render and choose the video again.")
     command = [
         "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", FORMATS,
-        "-show_entries", "stream=codec_type,index,width,height:stream_disposition=attached_pic:format=duration",
+        "-show_entries", "stream=codec_type,index,width,height,duration:stream_disposition=attached_pic:format=duration",
         "-of", "json", str(path),
     ]
     try:

@@ -8,6 +8,8 @@ from django.http import JsonResponse
 
 from .exports import job_directory
 from .models import InstallationSettings, Job
+from .music import UPLOAD_LIMIT as MUSIC_UPLOAD_LIMIT
+from .music_covers import COVER_LIMIT
 
 
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".mts", ".m2ts")
@@ -24,13 +26,19 @@ class UploadLimitMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        if request.method == "POST" and request.path_info == "/api/jobs/upload/":
-            request.studio_upload_limit = upload_limit()
+        path = request.path_info
+        cover = path.startswith("/api/music/") and path.endswith("/cover/") and request.content_type == "multipart/form-data"
+        if request.method == "POST" and (path in {"/api/jobs/upload/", "/api/music/upload/"} or cover):
+            music = path == "/api/music/upload/"
+            request.studio_upload_limit = COVER_LIMIT if cover else MUSIC_UPLOAD_LIMIT if music else upload_limit()
             value = request.META.get("CONTENT_LENGTH", "")
             if not value or not value.isascii() or not value.isdecimal() or len(value) > 20:
                 return JsonResponse({"error": "Send the upload with a known file size."}, status=411)
             if int(value) > request.studio_upload_limit + 64 * 1024:
-                return JsonResponse({"error": "This video exceeds the installation upload limit."}, status=413)
+                if cover:
+                    return JsonResponse({"error": "Choose a cover image up to 5 MB."}, status=413)
+                message = "Choose an audio file up to 100 MB." if music else "This video exceeds the installation upload limit."
+                return JsonResponse({"error": message}, status=413)
         return self.get_response(request)
 
 

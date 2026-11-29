@@ -126,6 +126,7 @@ class Job(models.Model):
     skip_ai_covers = models.BooleanField(default=False)
     events = models.JSONField(default=list, blank=True)
     clips = models.JSONField(default=list)
+    audio_settings = models.JSONField(default=dict, blank=True, db_default={})
     storage_bytes = models.PositiveBigIntegerField(default=0, db_default=0)
     work_bytes = models.PositiveBigIntegerField(default=0, db_default=0)
     storage_measured_at = models.DateTimeField(null=True, blank=True)
@@ -137,3 +138,26 @@ class Job(models.Model):
 
     class Meta:
         ordering = ["-created_at", "id"]
+
+
+class MusicTrack(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.UUIDField(db_index=True)
+    title = models.CharField(max_length=120)
+    artist = models.CharField(max_length=100, blank=True)
+    credit = models.CharField(max_length=500, blank=True)
+    source_url = models.URLField(max_length=600, blank=True, db_default="")
+    is_favorite = models.BooleanField(default=False, db_default=False)
+    cover_image = models.BinaryField(null=True, editable=False)
+    cover_revision = models.CharField(max_length=16, blank=True, db_default="")
+    duration = models.FloatField()
+    bytes = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "source_url"], condition=~models.Q(source_url=""), name="unique_music_source_per_owner",
+            ),
+        ]

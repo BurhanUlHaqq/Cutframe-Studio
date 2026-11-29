@@ -28,29 +28,33 @@ export async function submit(path, payload, responseType) {
   const session = await api("session/");
   return api(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-CSRFToken": session.csrf_token },
-    body: JSON.stringify(payload),
+    headers: { "X-CSRFToken": session.csrf_token, ...(payload instanceof FormData ? {} : { "Content-Type": "application/json" }) },
+    body: payload instanceof FormData ? payload : JSON.stringify(payload),
   }, responseType);
 }
 
-export async function submitUpload(video, options, onProgress) {
+export function submitUpload(video, options, onProgress) {
+  return uploadMedia("jobs/upload/", "video", video, options, onProgress);
+}
+
+export async function uploadMedia(path, fieldName, file, options, onProgress) {
   const session = await api("session/");
   const body = new FormData();
   for (const [field, value] of Object.entries(options)) body.append(field, value ?? "");
-  body.append("video", video);
+  body.append(fieldName, file);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/jobs/upload/");
+    xhr.open("POST", "/api/" + path);
     xhr.responseType = "json";
     xhr.setRequestHeader("X-CSRFToken", session.csrf_token);
     xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(Math.floor(event.loaded * 100 / event.total));
+      if (event.lengthComputable && onProgress) onProgress(Math.floor(event.loaded * 100 / event.total));
     };
     xhr.onload = () => {
       if (xhr.status === 201 && xhr.response?.id) resolve(xhr.response);
       else reject(requestError(xhr.status, xhr.response));
     };
-    xhr.onerror = xhr.onabort = () => reject(new Error("The upload was interrupted. Choose the video and try again."));
+    xhr.onerror = xhr.onabort = () => reject(new Error("The upload was interrupted. Choose the file and try again."));
     xhr.send(body);
   });
 }

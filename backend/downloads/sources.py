@@ -23,6 +23,7 @@ QUALITY = {
 BITRATES = (128, 192, 256, 320)
 FILE_LIMIT = 16 * 1024**3
 PLAYLIST_LIMIT = 100
+MUSIC_OUTPUT = "music"
 
 
 def normalize_target(value, *, linked_playlist=False):

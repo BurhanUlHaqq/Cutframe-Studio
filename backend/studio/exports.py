@@ -10,12 +10,17 @@ from zipfile import ZIP_STORED, ZipFile
 from django.conf import settings
 from filelock import FileLock
 
+from shorts_generator.local.audio_mix import AudioMixError, export_audio_args
 from shorts_generator.local.thumbnails import write_thumbnail
 from shorts_generator.publication import description_with_hashtags
 
 
 def job_directory(job_id):
     return settings.STUDIO_DATA_DIR / "jobs" / str(job_id)
+
+
+def render_music_file(job_id):
+    return job_directory(job_id) / "soundtrack.m4a"
 
 
 def render_lock(job_id):
@@ -51,17 +56,31 @@ def clip_text(clip):
     sections = [clip["title"], clip["description"]]
     if clip.get("chapter_text"):
         sections.append(clip["chapter_text"])
+    if clip.get("music_credit"):
+        sections.append(clip["music_credit"])
     return ("\n\n".join(sections) + "\n").encode("utf-8")
 
 
-def _write_titled_video(source, destination, title):
+def _write_titled_video(source, destination, title, *, audio=None, soundtrack=None, on_progress=None):
+    command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file", "-i", str(source)]
+    command.extend(export_audio_args(source, soundtrack, audio or {}))
+    command.extend(["-map_metadata", "-1", "-metadata", f"title={title}", "-movflags", "+faststart"])
     with TemporaryDirectory(prefix=".title-", dir=destination.parent) as temporary:
         pending = Path(temporary) / "clip.mp4"
-        subprocess.run(
-            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(source), "-map", "0", "-c", "copy",
-             "-map_metadata", "-1", "-metadata", f"title={title}", "-movflags", "+faststart", str(pending)],
-            check=True, capture_output=True,
-        )
+        if on_progress:
+            with subprocess.Popen([*command, "-progress", "pipe:1", str(pending)], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True) as process:
+                try:
+                    for line in process.stdout:
+                        if line.startswith("progress="):
+                            on_progress()
+                    if process.wait():
+                        raise AudioMixError("Cutframe could not finish the selected audio mix.")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        else:
+            subprocess.run([*command, str(pending)], check=True, capture_output=True)
         pending.replace(destination)
 
 
@@ -147,6 +166,8 @@ def make_export(job, shorts, *, generate_cover=None, on_activity=None):
     files = directory / "files"
     files.mkdir(parents=True, exist_ok=True)
     clips = []
+    audio = job.audio_settings
+    soundtrack = render_music_file(job.id) if audio.get("music_track") else None
     work = (directory / "work").resolve()
     shorts = [short for short in shorts if short.get("clip_url")]
     total = len(shorts)
@@ -166,7 +187,11 @@ def make_export(job, shorts, *, generate_cover=None, on_activity=None):
         source = Path(short["clip_url"]).resolve()
         if not source.is_relative_to(work):
             raise ValueError("Clip was rendered outside its job directory.")
-        _write_titled_video(source, video, title)
+        on_mix = None
+        if on_activity and audio:
+            on_activity("audio", index, total, True)
+            on_mix = lambda: on_activity("audio", index, total, False)
+        _write_titled_video(source, video, title, audio=audio, soundtrack=soundtrack, on_progress=on_mix)
         if short.get("thumbnail_path"):
             cover = Path(short["thumbnail_path"]).resolve()
             if not cover.is_relative_to(work):
@@ -183,6 +208,11 @@ def make_export(job, shorts, *, generate_cover=None, on_activity=None):
             "start_time": short["start_time"],
             "end_time": short["end_time"],
         }
+        if audio.get("music_credit") and soundtrack:
+            credit = f"Music — {audio['track_title']}"
+            if audio.get("track_artist"):
+                credit += f" by {audio['track_artist']}"
+            metadata["music_credit"] = "\n".join(filter(None, [credit, audio.get("track_credit")]))
         if "chapters" in short:
             metadata.update(chapters=short["chapters"], chapter_text=short["chapter_text"])
         if short.get("highlight_review"):

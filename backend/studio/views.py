@@ -35,6 +35,7 @@ from .exports import (clip_text, job_directory, open_archive, open_published_vid
 from .forms import AlternateRenderForm, ClipTextForm, JobForm, PreferencesForm, StorageSettingsForm, ThumbnailDesignForm, UploadJobForm
 from .models import (InstallationSettings, PREFERENCE_FIELDS, RENDER_OPTIONS, Job, StudioMode,
                      WorkspaceAISettings, WorkspacePreferences, WorkspaceThumbnailSettings)
+from .music import MusicError, save_render
 from .storage import mark_storage_changed
 from .thumbnail_ai import (DEFAULTS as THUMBNAIL_DEFAULTS, ThumbnailAISettingsForm, ThumbnailGenerationError,
                            ThumbnailDiscoveryForm, ThumbnailGenerationForm, image_provider, list_image_models,
@@ -81,7 +82,7 @@ def render_data(job, *, include_activity=True):
         "activity": job.activity,
         "skip_ai_covers": job.skip_ai_covers,
         **({"events": job.events, "can_reuse_source": source_available(job),
-            "source_render_id": str(job.source_render_id) if job.source_render_id else None} if include_activity else {}),
+            "source_render_id": str(job.source_render_id) if job.source_render_id else None, "audio_settings": job.audio_settings} if include_activity else {}),
         "archive_url": reverse("archive", args=[job.id]) if job.status == Job.Status.COMPLETE and clips else None,
     }
 
@@ -138,7 +139,7 @@ def form_data(request, form_class, defaults=None, **form_kwargs):
     form = form_class((defaults or {}) | payload, **form_kwargs)
     if not form.is_valid():
         return None, JsonResponse({"fields": form.errors.get_json_data()}, status=400)
-    return form.cleaned_data, None
+    return form.render_values() if isinstance(form, (JobForm, AlternateRenderForm)) else form.cleaned_data, None
 
 
 @require_GET
@@ -360,8 +361,8 @@ def jobs(request):
     if error is not None:
         return error
     url = data["source_url"]
-    job = Job.objects.create(owner=ensure_owner(request), video_id=url.rsplit("=", 1)[1], **data)
-    return JsonResponse(render_data(job), status=201)
+    job = Job(owner=ensure_owner(request), video_id=url.rsplit("=", 1)[1], **data)
+    return queue_render(job)
 
 
 @require_POST
@@ -374,7 +375,7 @@ def upload_job(request):
                          max_upload_bytes=getattr(request, "studio_upload_limit", None))
     if not form.is_valid():
         return JsonResponse({"fields": form.errors.get_json_data()}, status=400)
-    data = form.cleaned_data
+    data = form.render_values()
     video = data.pop("video")
     job = Job(owner=ensure_owner(request), source_name=video.name, storage_bytes=video.size, **data)
     try:
@@ -382,11 +383,21 @@ def upload_job(request):
     except OSError:
         return JsonResponse({"error": "Cutframe could not store the upload. Check available disk space and retry."}, status=507)
     try:
-        job.save(force_insert=True)
-    except Exception:
-        source.unlink()
-        source.parent.rmdir()
-        raise
+        response = queue_render(job)
+    finally:
+        if job._state.adding:
+            source.unlink(missing_ok=True)
+            source.parent.rmdir()
+    return response
+
+
+def queue_render(job):
+    try:
+        save_render(job)
+    except MusicError as exc:
+        return JsonResponse({"fields": {exc.field: [{"message": str(exc)}]}}, status=422)
+    except OSError:
+        return JsonResponse({"error": "Cutframe could not save this render. Check available disk space and retry."}, status=507)
     return JsonResponse(render_data(job), status=201)
 
 
@@ -413,9 +424,9 @@ def create_alternate(request, job):
         return error
     if data["studio_mode"] != mode:
         return JsonResponse({"error": "Choose the other output type for this source."}, status=400)
-    alternate = Job.objects.create(owner=job.owner, source_render=job, source_url=job.source_url,
-                                   source_name=job.source_name, video_id=job.video_id, **data)
-    return JsonResponse(render_data(alternate), status=201)
+    alternate = Job(owner=job.owner, source_render=job, source_url=job.source_url,
+                    source_name=job.source_name, video_id=job.video_id, **data)
+    return queue_render(alternate)
 
 
 @require_POST

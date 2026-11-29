@@ -10,6 +10,7 @@ import { api, statusLabels, submit, submitUpload } from "./api";
 import { usePreferences } from "./preferences";
 import RenderOptions, { editingStyles, HighlightOptions } from "./render-options";
 import SourceRangeOptions, { formatSourceTimestamp } from "./source-range-options";
+import MusicOptions, { audioModes, musicDefaults } from "./music-options";
 
 const modes = [
   ["shorts", Film, "Short Clips", "A pack of standalone clips"],
@@ -46,7 +47,7 @@ export default function RenderStudio({ reuseId = "" }) {
   const [sourceError, setSourceError] = useState("");
   const [sourceAttempt, setSourceAttempt] = useState(0);
   const [overrides, setOverrides] = useState({});
-  const { theme, show_scores, ...renderOptions } = { ...preferences, ...(original && {
+  const { theme, show_scores, ...renderOptions } = { ...preferences, ...musicDefaults, ...(original && {
     studio_mode: original.studio_mode === "highlights" ? "shorts" : "highlights",
     quality: original.quality, language: original.language ?? preferences.language ?? "", caption_style: original.caption_style,
     source_start: formatSourceTimestamp(original.source_start_ms), source_end: formatSourceTimestamp(original.source_end_ms),
@@ -132,6 +133,13 @@ export default function RenderStudio({ reuseId = "" }) {
     try {
       const options = highlights ? { studio_mode, highlight_minutes, highlight_method, quality, language, caption_style,
         source_start, source_end } : { ...renderOptions, highlight_minutes: preferences.highlight_minutes };
+      const music = renderOptions.music_mode;
+      for (const field of Object.keys(musicDefaults)) {
+        const used = field === "music_mode" || music === "mix" ||
+          (music === "replace" && field !== "source_volume" && field !== "music_duck");
+        if (used) options[field] = renderOptions[field];
+        else delete options[field];
+      }
       if (exact) Object.assign(options, { selection_mode: "count", clip_count: 1, min_clip_seconds: null, max_clip_seconds: null });
       const job = reuseId ? await submit(`jobs/${reuseId}/alternate/`, options) : await (
         sourceType === "upload" ? submitUpload(video, options, setUploadPercent) : submit("jobs/", { source_url: source.trim(), ...options })
@@ -239,7 +247,10 @@ export default function RenderStudio({ reuseId = "" }) {
             </div>}
             <fieldset className="control-group" disabled={preferencesLoading || sending}>
               <legend className="sr-only">Render options</legend>
-              <SourceRangeOptions value={renderOptions} onChange={changeOptions} highlights={highlights} errors={errors} />
+              <SourceRangeOptions value={renderOptions} onChange={changeOptions} highlights={highlights} errors={errors}
+                soundtrack={renderOptions.music_mode === "original" ? "" : audioModes.find(([key]) => key === renderOptions.music_mode)?.[1]}>
+                <MusicOptions value={renderOptions} onChange={changeOptions} errors={errors} />
+              </SourceRangeOptions>
               {highlights ? <HighlightOptions value={renderOptions} onChange={changeOptions} showShared /> :
                 <RenderOptions value={renderOptions} onChange={changeOptions} exact={exact} compact showQuality={youtube} />}
             </fieldset>
