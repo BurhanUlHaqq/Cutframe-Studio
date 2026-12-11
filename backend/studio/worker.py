@@ -1,5 +1,6 @@
 import logging
 import time
+from pathlib import Path
 from threading import Event, Thread
 
 from django.conf import settings
@@ -19,7 +20,9 @@ from .ai_settings import installation_ai, resolve_ai_options, saved_ai_options, 
 from .checkpoints import (
     cover_checkpoint_path, load_cover_checkpoint, load_render_checkpoint, save_cover_checkpoint, save_render_checkpoint,
 )
-from .descriptions import BATCH_SIZE, DescriptionError, generate_descriptions, saved_description_options, writer_config
+from .descriptions import (
+    BATCH_SIZE, DescriptionError, generate_descriptions, generate_publication_metadata, saved_description_options, writer_config,
+)
 from .exports import job_directory, make_export, set_ai_thumbnail, thumbnail_reference
 from .models import ClipSelection, HighlightMethod, Job, StudioMode
 from .source_reuse import stage_alternate_source
@@ -57,27 +60,36 @@ def failure_message(stage, exc):
 
 def enrich_descriptions(job, shorts, ranking_options, installation, report):
     options = saved_description_options(job.owner)
-    if not options["automatic"]:
+    metadata = options["automatic_metadata"]
+    if not (metadata or options["automatic"]):
         return
+    subject = "video metadata" if metadata else "descriptions"
     try:
         config = writer_config(options, ranking_options, installation)
         config.validate()
     except RankingConfigurationError as exc:
-        report("export", 92, f"AI descriptions unavailable. {exc}", level="warning")
+        report("export", 92, f"AI {subject} unavailable. {exc}", level="warning")
         return
     ready = [clip for clip in shorts if clip.get("clip_url")]
     for offset in range(0, len(ready), BATCH_SIZE):
         batch = ready[offset:offset + BATCH_SIZE]
-        report("export", 92, f"Writing AI descriptions for videos {offset + 1}–{offset + len(batch)}")
+        report("export", 92, f"Writing AI {subject} for videos {offset + 1}–{offset + len(batch)}")
         try:
-            descriptions = generate_descriptions(config, batch, language=job.language)
+            if metadata:
+                fields = generate_publication_metadata(
+                    config, batch, language=job.language, source_name=Path(job.source_name).stem[:180],
+                    gameplay=job.editing_style == "gameplay",
+                )
+            else:
+                descriptions = generate_descriptions(config, batch, language=job.language)
+                fields = {index: {"description": description, "hashtags": []} for index, description in descriptions.items()}
         except DescriptionError as exc:
-            report("export", 92, f"Kept the original descriptions. {exc}", level="warning")
+            report("export", 92, f"Kept the original {subject}. {exc}", level="warning")
             return
-        for index, description in descriptions.items():
-            batch[index].update(description=description, hashtags=[])
-        if len(descriptions) < len(batch):
-            report("export", 92, "Some videos kept their original descriptions.", level="warning")
+        for index, values in fields.items():
+            batch[index].update(values)
+        if len(fields) < len(batch):
+            report("export", 92, f"Some videos kept their original {subject}.", level="warning")
 
 
 def finish_cancelled(record):

@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -11,7 +12,7 @@ from django.urls import reverse
 from shorts_generator.local.llm import ranking_config
 
 from .descriptions import DescriptionError, generate_descriptions
-from .exports import job_directory
+from .exports import job_directory, make_export, open_archive
 from .models import Job, WorkspaceAISettings
 from .worker import enrich_descriptions
 
@@ -29,7 +30,7 @@ class DescriptionTests(TestCase):
         self.assertEqual(result.json()["connection"]["model"], "writing-fixture")
         self.assertEqual(WorkspaceAISettings.objects.get(pk=self.owner).config, self.config)
         self.assertEqual(Client().get(settings_url).json()["settings"],
-                         {"provider": "", "base_url": "", "model": "", "automatic": False})
+                         {"provider": "", "base_url": "", "model": "", "automatic": False, "automatic_metadata": False})
         clip = {"name": "clip-01", "title": "The final rally", "description": "The original description.", "has_captions": True}
         job = Job.objects.create(owner=self.owner, clip_count=1, status=Job.Status.COMPLETE, clips=[clip], language="en")
         with TemporaryDirectory() as temporary, override_settings(STUDIO_DATA_DIR=Path(temporary)):
@@ -96,6 +97,60 @@ class DescriptionTests(TestCase):
         self.assertEqual(clips[1]["description"], "Refreshed")
         self.assertEqual(clips[12]["description"], "Original")
         self.assertTrue(any(call.kwargs.get("level") == "warning" for call in report.call_args_list))
+
+    def test_opt_in_generates_full_metadata_in_one_request_and_exports_editable_fields(self):
+        endpoint = reverse("description_settings")
+        saved = self.client.post(endpoint, {"automatic": True, "automatic_metadata": True}, content_type="application/json")
+        self.assertTrue(saved.json()["settings"]["automatic_metadata"])
+        self.assertTrue(self.client.get(endpoint).json()["settings"]["automatic_metadata"])
+        job = Job(owner=self.owner, language="en", source_name="Minecraft bridge run.mp4")
+        reply = {"descriptions": [
+            {"id": 1, "title": "The last turn changes the round", "description": "See what happens on the last turn.",
+             "category_id": 20, "game_title": "Fortnite", "tags": ["final turn"], "pinned_comment": "Which route would you take?"},
+            {"id": 0, "title": "Can a Minecraft bridge hold this rush?", "description": "See how the player defends the bridge.",
+             "hashtags": ["Minecraft"], "category_id": "20", "game_title": "Minecraft",
+             "tags": ["bridge defense", "Bridge Defense", "viral", "#Minecraft"], "pinned_comment": "What would you build here?"},
+        ]}
+        with TemporaryDirectory() as temporary, override_settings(STUDIO_DATA_DIR=Path(temporary)):
+            work = job_directory(job.id) / "work"
+            work.mkdir(parents=True)
+            media = work / "source.mp4"
+            cover = work / "cover.jpg"
+            media.write_bytes(b"video fixture")
+            cover.write_bytes(b"image fixture")
+            clips = [{"title": title, "description": "Original", "clip_url": media, "thumbnail_path": cover,
+                      "score": 95, "start_time": 0, "end_time": 30} for title in ("Bridge rush", "Last turn")]
+
+            write = Mock(return_value=json.dumps(reply))
+            with patch("studio.descriptions.ranking_client", return_value=nullcontext(write)):
+                enrich_descriptions(job, clips, self.config, {}, Mock())
+            write.assert_called_once()
+            self.assertIn("Minecraft bridge run", write.call_args.args[0])
+            self.assertEqual(clips[0]["youtube"], {"category_id": "20", "game_title": "Minecraft",
+                                                 "tags": ["bridge defense", "Minecraft"],
+                                                 "pinned_comment": "What would you build here?"})
+            self.assertEqual(clips[1]["youtube"]["game_title"], "")
+            self.assertIn("#Minecraft", clips[0]["description"])
+
+            def write_video(source, destination, title, **kwargs):
+                destination.write_bytes(source.read_bytes())
+
+            with patch("studio.exports._write_titled_video", side_effect=write_video):
+                exported = make_export(job, clips)
+            self.assertEqual(exported[0]["youtube"], clips[0]["youtube"])
+            self.assertEqual(exported[0]["title"], reply["descriptions"][1]["title"])
+            with open_archive(job.id, exported) as handle, ZipFile(handle) as archive:
+                name = next(name for name in archive.namelist() if name.startswith("01/") and name.endswith(".txt"))
+                text = archive.read(name).decode()
+                self.assertIn("Video tags: bridge defense, Minecraft", text)
+                self.assertIn("What would you build here?", text)
+
+        self.client.post(endpoint, {"automatic_metadata": False}, content_type="application/json")
+        with patch("studio.worker.generate_publication_metadata") as extra, patch(
+                "studio.worker.generate_descriptions", return_value={0: "Description only"}) as descriptions:
+            enrich_descriptions(job, [{"clip_url": "clip.mp4"}], self.config, {}, Mock())
+        extra.assert_not_called()
+        descriptions.assert_called_once()
 
     def test_platform_limit_and_invalid_reply_do_not_allow_generic_or_unbounded_descriptions(self):
         model = ranking_config("compatible", "writer", "http://localhost:7860/v1")

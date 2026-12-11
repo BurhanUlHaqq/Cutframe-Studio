@@ -84,7 +84,7 @@ export function TextModelSettings({ resource, installation = false, descriptions
   const connectionLabel = descriptions
     ? (previous.provider ? textProviderName(previous) : connection?.provider)
     : textProviderName(connection);
-  const payload = Object.fromEntries([...textFields, ...(descriptions ? ["automatic"] : [])]
+  const payload = Object.fromEntries([...textFields, ...(descriptions ? ["automatic", "automatic_metadata"] : [])]
     .filter((field) => field in values).map((field) => [field, values[field]]));
   const matching = models?.filter((model) => model.toLowerCase().includes(filter.trim().toLowerCase())) || [];
 
@@ -158,12 +158,21 @@ export function TextModelSettings({ resource, installation = false, descriptions
           {models?.length === 0 && <small className="ai-help" role="status">The server reported no text models. Enter its model ID directly.</small>}
         </div>
         <ModelRecommendations choices={textRecommendations(descriptions)} apply={applyConnection} />
-        {descriptions && <label className="preference-check">
-          <input type="checkbox" checked={values.automatic} onChange={(event) => form.change({ automatic: event.target.checked })} />
-          <span>Write descriptions for new renders<small>Uses one model request per batch of up to 12 finished videos.</small></span>
-        </label>}
+        {descriptions && <>
+          <label className="preference-check">
+            <input type="checkbox" checked={values.automatic} onChange={(event) => form.change({ automatic: event.target.checked })} />
+            <span>Write descriptions for new renders<small>Drafts descriptions and relevant hashtags.</small></span>
+          </label>
+          <label className="preference-check">
+            <input type="checkbox" checked={Boolean(values.automatic_metadata)}
+              onChange={(event) => form.change({ automatic_metadata: event.target.checked })} />
+            <span>Generate full video metadata for new renders
+              <small>Drafts titles, descriptions, tags, pinned comments, and applicable game details with one model request per batch of up to 12 videos.</small>
+            </span>
+          </label>
+        </>}
       </fieldset>
-      <ModelActions form={form} label={descriptions ? "Save description model" : "Save ranking model"}
+      <ModelActions form={form} label={descriptions ? "Save description settings" : "Save ranking model"}
         onCheck={() => form.run("check", `ai-settings/check/${query}`, payload)} />
     </form>
   </>;

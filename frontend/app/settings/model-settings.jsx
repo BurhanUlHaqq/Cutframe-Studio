@@ -12,8 +12,8 @@ const tasks = [
     description: "Selects moments for speech-based Short Clips and AI Transcript Highlights." },
   { id: "transcription", label: "Transcription", Icon: Mic,
     description: "Runs Whisper on the Cutframe worker for word timings, captions, and transcript analysis." },
-  { id: "descriptions", label: "Descriptions", Icon: FileText,
-    description: "Writes publication descriptions and relevant hashtags." },
+  { id: "descriptions", label: "Descriptions & metadata", Icon: FileText,
+    description: "Set up a text model for publication copy and optional automatic metadata." },
   { id: "thumbnails", label: "Thumbnails", Icon: Image,
     description: "Generates cover artwork for clips and highlight reels." },
 ];

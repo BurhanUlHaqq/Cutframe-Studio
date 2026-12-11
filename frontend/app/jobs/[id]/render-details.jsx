@@ -10,8 +10,11 @@ import {
 import { api, stages, statusLabels, submit } from "../../api";
 import { usePreferences } from "../../preferences";
 import { editingStyles, SelectField } from "../../render-options";
+import { DraftPicker, useMetadataDrafts } from "../../metadata-drafts";
 import ThumbnailEditor from "./thumbnail-editor";
+import BulkClipEditor from "./bulk-clip-editor";
 import { formatSourceTimestamp } from "../../source-range-options";
+import YouTubeDetails, { youtubeDraft } from "../../youtube-details";
 
 const terminal = new Set(["complete", "failed", "cancelled", "deleting"]);
 const descriptionTargets = [["social", "General social"], ["youtube", "YouTube"], ["instagram", "Instagram Reels"], ["tiktok", "TikTok"]];
@@ -43,10 +46,11 @@ function RenderActivity({ events = [], active, failed }) {
   );
 }
 
-function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publishUrl, reel, gameplay }) {
+function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publishUrl, reel, gameplay, selected, onSelect }) {
   const [playing, setPlaying] = useState(false);
   const [copyState, setCopyState] = useState("");
   const [draft, setDraft] = useState(null);
+  const { drafts } = useMetadataDrafts(Boolean(draft));
   const [saving, setSaving] = useState(false);
   const [writing, setWriting] = useState(false);
   const [platform, setPlatform] = useState("social");
@@ -103,7 +107,7 @@ function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publi
     setEditError("");
     setDraftModel("");
     try {
-      const result = await submit(clip.description_draft_url, { ...draft, platform });
+      const result = await submit(clip.description_draft_url, { title: draft.title, description: draft.description, platform });
       setDraft((previous) => ({ ...previous, description: result.description }));
       setDraftModel(result.model);
     } catch (failure) {
@@ -114,8 +118,12 @@ function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publi
   }
 
   return (
-    <article className="panel clip-card">
+    <article className="panel clip-card" data-selected={selected}>
       <div className="clip-player" style={{ "--clip-ratio": formattedRatio }}>
+        {onSelect && <label className="clip-bulk-checkbox">
+          <input type="checkbox" aria-label={"Select " + clip.title} checked={selected}
+            onChange={(event) => onSelect(index, event.target.checked)} />
+        </label>}
         {playing ? (
           <video ref={video} onPlay={onPreviewPlay} controls autoPlay playsInline preload="metadata" src={clip.video_url}
             onLoadedMetadata={(event) => { if (seek.current) event.currentTarget.currentTime = seek.current; }}
@@ -136,9 +144,13 @@ function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publi
         {draft ? (
           <form className="clip-editor" onSubmit={save}>
             <label htmlFor={`${editId}-title`}>Title</label>
+            <DraftPicker field="title" drafts={drafts} disabled={saving || writing}
+              onChoose={(title) => setDraft((previous) => ({ ...previous, title }))} />
             <input id={`${editId}-title`} value={draft.title} required maxLength={100} autoFocus disabled={saving || writing}
               onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
             <label htmlFor={`${editId}-description`}>Description</label>
+            <DraftPicker field="description" drafts={drafts} disabled={saving || writing}
+              onChoose={(description) => setDraft((previous) => ({ ...previous, description }))} />
             <textarea id={`${editId}-description`} value={draft.description} required maxLength={1200} rows={5} disabled={saving || writing}
               onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
             {clip.description_draft_url && <fieldset className="control-group description-draft" disabled={saving || writing}>
@@ -153,6 +165,8 @@ function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publi
             </fieldset>}
             {(draftModel || writing) && <p className="muted description-draft-note" role="status">{writing ?
               "Waiting for the description model…" : `Draft from ${draftModel}. Review it before saving.`}</p>}
+            <YouTubeDetails value={draft.youtube} disabled={saving || writing} drafts={drafts}
+              onChange={(youtube) => setDraft((previous) => ({ ...previous, youtube }))} />
             {editError && <p className="field-error" role="alert">{editError}</p>}
             <div className="clip-actions">
               <button className="primary-button" disabled={saving || writing}>{saving ? "Saving…" : "Save"}</button>
@@ -180,7 +194,7 @@ function ClipCard({ clip, index, ratio, onSave, onPreviewPlay, showScores, publi
                 <Download size={16} aria-hidden="true" /> MP4
               </a>
               <button ref={editTrigger} className="secondary-button" type="button" onClick={() => {
-                setDraft({ title: clip.title, description: clip.description });
+                setDraft({ title: clip.title, description: clip.description, youtube: youtubeDraft(clip) });
                 setEditError("");
                 setDraftModel("");
               }}><Pencil size={16} aria-hidden="true" /> Edit text</button>
@@ -217,6 +231,11 @@ export default function RenderDetails({ id }) {
   const [error, setError] = useState("");
   const [renderAction, setRenderAction] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [selectionJob, setSelectionJob] = useState("");
+  const [selected, setSelected] = useState([]);
+  const [bulkEditing, setBulkEditing] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState("");
+  const selecting = selectionJob === id;
   const recentPreview = useRef(null);
 
   function playPreview(event) {
@@ -243,6 +262,17 @@ export default function RenderDetails({ id }) {
     poll();
     return () => { abort.abort(); clearTimeout(timer); };
   }, [id, refresh]);
+
+  function toggleSelecting() {
+    setSelectionJob(selecting ? "" : id);
+    setBulkEditing(false);
+    setSelected([]);
+    setBulkFeedback("");
+  }
+
+  function selectClip(index, checked) {
+    setSelected((current) => checked ? [...current, index] : current.filter((item) => item !== index));
+  }
 
   async function changeRender(action) {
     if (action === "cancel" && !window.confirm("Cancel this render? You can run it again from the Library.")) return;
@@ -369,6 +399,8 @@ export default function RenderDetails({ id }) {
           <div className="section-heading">
             <h2 id="clip-list-title"><Film size={20} aria-hidden="true" /> {reel ? "Review highlight reel" : "Review clips"}</h2>
             <div className="render-result-actions">
+              {count > 1 && <button className="secondary-button" type="button" aria-pressed={selecting}
+                onClick={toggleSelecting}><Pencil size={16} aria-hidden="true" /> Bulk edit text</button>}
               {count > 1 && <Link className="secondary-button" href={`/publish?job=${job.id}&mode=bulk`}>
                 <Send size={16} aria-hidden="true" /> Bulk post
               </Link>}
@@ -382,10 +414,27 @@ export default function RenderDetails({ id }) {
             Before posting, review the picture, audio, captions, title, description, and cover.
             Confirm you have the rights to use the footage and music.
           </p>}
+          {selecting && <div className="panel clip-bulk-toolbar" role="group" aria-label="Bulk clip selection">
+            <strong role="status">{selected.length} of {count} selected</strong>
+            <button type="button" className="secondary-button" disabled={selected.length === count}
+              onClick={() => setSelected(job.clips.map((_, index) => index))}>Select all clips</button>
+            <button type="button" className="secondary-button" disabled={!selected.length}
+              onClick={() => setSelected([])}>Clear selection</button>
+            <button type="button" className="primary-button" disabled={!selected.length} aria-haspopup="dialog"
+              onClick={() => setBulkEditing(true)}>Edit selected</button>
+          </div>}
+          {bulkFeedback && <p className="clip-bulk-feedback" role="status">{bulkFeedback}</p>}
+          {bulkEditing && selecting && <BulkClipEditor jobId={job.id} indices={selected} onClose={() => setBulkEditing(false)}
+            onSave={(updated, count) => {
+              setJob(updated);
+              setBulkEditing(false);
+              setBulkFeedback(count + (count === 1 ? " clip updated." : " clips updated."));
+            }} />}
           <div className={reel ? "reel-result" : "clip-grid"}>
             {job.clips.map((clip, index) => <ClipCard key={clip.video_url} reel={reel} gameplay={gameplay} clip={clip} index={index} ratio={job.aspect_ratio}
               publishUrl={`/publish?job=${job.id}&clip=${index}`}
-              onSave={setJob} onPreviewPlay={playPreview} showScores={!preferencesLoading && preferences.show_scores} />)}
+              onSave={setJob} onPreviewPlay={playPreview} showScores={!preferencesLoading && preferences.show_scores}
+              selected={selecting && selected.includes(index)} onSelect={selecting ? selectClip : undefined} />)}
           </div>
         </section>
       )}

@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from django.utils import timezone
 
+from studio.youtube_metadata import DEFAULT_CATEGORY, upload_tags
+
 from .config import PublishError, publishing_settings, seal
 from .http import bearer, read_response, request, upload_url
 from .models import Publication
@@ -149,11 +151,16 @@ def youtube_offset(response, size):
 def youtube(client, post, token, file, size, state):
     headers = bearer(token)
     if not state:
+        details = post.options.get("youtube", {})
+        snippet = {"title": post.options["title"], "description": post.options["caption"],
+                   "categoryId": details.get("category_id", DEFAULT_CATEGORY)}
+        tags = upload_tags(details)
+        if tags:
+            snippet["tags"] = tags
         response = request(client, "POST", "https://www.googleapis.com/upload/youtube/v3/videos",
                            params={"uploadType": "resumable", "part": "snippet,status", "notifySubscribers": "false"},
                            headers={**headers, "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
-                           json={"snippet": {"title": post.options["title"], "description": post.options["caption"],
-                                             "categoryId": "22"},
+                           json={"snippet": snippet,
                                  "status": {"privacyStatus": post.options["privacy"],
                                             "selfDeclaredMadeForKids": post.options["made_for_kids"],
                                             "containsSyntheticMedia": post.options.get("synthetic", False)}})

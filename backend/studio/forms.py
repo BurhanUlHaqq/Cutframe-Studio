@@ -14,6 +14,7 @@ from .models import (
 )
 from .music import RenderMusicForm
 from .uploads import VIDEO_EXTENSIONS, upload_limit
+from .youtube_metadata import YouTubeDetailsField
 
 
 class RenderOptionsForm(forms.Form):
@@ -116,9 +117,76 @@ class JobForm(RenderJobForm):
 class ClipTextForm(forms.Form):
     title = forms.CharField(max_length=100)
     description = forms.CharField(max_length=1200)
+    youtube = YouTubeDetailsField(required=False)
+
+    def __init__(self, *args, only=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if only is not None:
+            self.fields = {field: self.fields[field] for field in only}
 
     def clean_title(self):
         return " ".join(self.cleaned_data["title"].split())
+
+    def clean(self):
+        data = super().clean()
+        if data.get("youtube") is None:
+            data.pop("youtube", None)
+        return data
+
+
+class ClipTextChangeForm(forms.Form):
+    action = forms.ChoiceField(choices=[
+        ("replace", "Replace all text"), ("prepend", "Add to beginning"), ("append", "Add to end"),
+        ("find", "Find and replace"),
+    ])
+    text = forms.CharField(max_length=1200, required=False, strip=False)
+    find = forms.CharField(max_length=1200, required=False, strip=False)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("action") == "find":
+            if "find" in data and not data["find"]:
+                self.add_error("find", "Enter the text to find.")
+        elif data.get("action") and "text" in data:
+            data["text"] = data["text"].strip()
+            if not data["text"]:
+                self.add_error("text", "Enter the new text.")
+        return data
+
+
+class BulkClipTextForm(forms.Form):
+    indices = forms.JSONField()
+    title = forms.JSONField(required=False)
+    description = forms.JSONField(required=False)
+    youtube = YouTubeDetailsField(required=False, partial=True)
+    revision = forms.RegexField(r"\A[a-f0-9]{64}\Z", max_length=64, required=False)
+
+    def clean_indices(self):
+        indices = self.cleaned_data["indices"]
+        if not isinstance(indices, list) or not indices:
+            raise forms.ValidationError("Select the clips to edit.")
+        if any(type(index) is not int or index < 0 for index in indices):
+            raise forms.ValidationError("The clip selection is invalid.")
+        return sorted(set(indices))
+
+    def clean(self):
+        data = super().clean()
+        fields = ("title", "description", "youtube")
+        if not any(field in self.errors or data.get(field) for field in fields):
+            raise forms.ValidationError("Choose a title, description or YouTube details change.")
+        for field in ("title", "description"):
+            change = data.get(field)
+            if change is None:
+                continue
+            if not isinstance(change, dict):
+                self.add_error(field, "Choose a valid text change.")
+                continue
+            form = ClipTextChangeForm(change)
+            if form.is_valid():
+                data[field] = form.cleaned_data
+            else:
+                self.add_error(field, next(iter(form.errors.values()))[0])
+        return data
 
 
 class ThumbnailDesignForm(forms.Form):

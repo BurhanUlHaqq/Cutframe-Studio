@@ -26,13 +26,15 @@ from .ai_settings import (
     AISettingsForm, ModelDiscoveryForm, TranscriptionSettingsForm, ai_settings_data,
     installation_ai, installation_options, merge_ai_options, merge_installation, resolve_ai_options, saved_ai_options,
 )
+from .clip_text import clip_text_changes
 from .descriptions import (DescriptionDiscoveryForm, DescriptionDraftForm, DescriptionError,
                            DescriptionSettingsForm, connection_info, generate_descriptions,
                            saved_description_options, subtitle_excerpt, writer_config)
 from .exports import (clip_text, job_directory, open_archive, open_published_video, publication_filename, render_lock,
                       save_thumbnail_content, set_ai_thumbnail, store_thumbnail_options, thumbnail_filename,
                       thumbnail_reference)
-from .forms import AlternateRenderForm, ClipTextForm, JobForm, PreferencesForm, StorageSettingsForm, ThumbnailDesignForm, UploadJobForm
+from .forms import (AlternateRenderForm, BulkClipTextForm, ClipTextForm, JobForm, PreferencesForm,
+                    StorageSettingsForm, ThumbnailDesignForm, UploadJobForm)
 from .models import (InstallationSettings, PREFERENCE_FIELDS, RENDER_OPTIONS, Job, StudioMode,
                      WorkspaceAISettings, WorkspacePreferences, WorkspaceThumbnailSettings)
 from .music import MusicError, save_render
@@ -278,8 +280,9 @@ def description_settings(request):
             WorkspaceAISettings.objects.update_or_create(owner=owner, defaults={
                 "description_model": data["model"], "description_automatic": data["automatic"],
                 "description_connection": profile if data["provider"] else {},
+                "publication_metadata_automatic": data["automatic_metadata"],
             })
-            options = profile | {"model": data["model"], "automatic": data["automatic"]}
+            options = profile | {key: data[key] for key in ("model", "automatic", "automatic_metadata")}
     connection = None
     try:
         config = writer_config(options, saved_ai_options(owner), installation)
@@ -287,7 +290,7 @@ def description_settings(request):
         connection = connection_info(config)
     except RankingConfigurationError:
         pass
-    return JsonResponse({"settings": {key: options[key] for key in ("provider", "model", "base_url", "automatic")},
+    return JsonResponse({"settings": {key: options[key] for key in ("provider", "model", "base_url", "automatic", "automatic_metadata")},
                          "connection": connection, "has_key": bool(options.get("secret"))})
 
 
@@ -492,6 +495,32 @@ def edit_clip(request, job, index):
         job.clips[index].update(data)
         job.save(update_fields=["clips", "updated_at"])
     return JsonResponse(render_data(job))
+
+
+@require_POST
+@never_cache
+@render_operation
+def edit_clips(request, job):
+    if job.status != Job.Status.COMPLETE:
+        raise Http404
+    data, error = form_data(request, BulkClipTextForm)
+    if error is not None:
+        return error
+    if data["indices"][-1] >= len(job.clips):
+        raise Http404
+    try:
+        revision, changes = clip_text_changes(job, data)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    if not data["revision"]:
+        return JsonResponse({"revision": revision, "changes": changes})
+    if data["revision"] != revision:
+        return JsonResponse({"error": "Clip text changed since this preview. Preview the changes again."}, status=409)
+    if changes:
+        for change in changes:
+            job.clips[change["index"]].update(change["after"])
+        job.save(update_fields=["clips", "updated_at"])
+    return JsonResponse({"job": render_data(job), "updated": len(changes)})
 
 
 @require_POST

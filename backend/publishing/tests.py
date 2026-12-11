@@ -185,7 +185,9 @@ class PublishingTests(TestCase):
         for platform in ("youtube", "instagram"):
             self.connect_fixture(platform)
         payload = self.bulk_payload("youtube", "instagram")
-        payload["clips"][1].update(title="Approved revised title", caption="Revised description #Topic")
+        payload["clips"][1].update(title="Approved revised title", caption="Revised description #Topic",
+                                   youtube={"category_id": "20", "game_title": "Fortnite",
+                                            "tags": ["Ranked matches"], "pinned_comment": "What was your favorite round?"})
         start = timezone.now().replace(microsecond=0) + timedelta(hours=1)
         payload.update(scheduled_at=start.isoformat(), spacing_minutes=30)
         cover = job_directory(self.job.id) / "files" / "clip-02.jpg"
@@ -203,6 +205,8 @@ class PublishingTests(TestCase):
         self.assertEqual(youtube.options["caption"], "Revised description #Topic")
         self.assertEqual(youtube.options["privacy"], "unlisted")
         self.assertEqual(youtube.options["thumbnail_file"], "clip-02.jpg")
+        self.assertEqual(youtube.options["youtube"]["game_title"], "Fortnite")
+        self.assertNotIn("youtube", deliveries.get(clip_index=1, platform="instagram").options)
         self.assertFalse(process_next())
         with patch("publishing.queue.timezone.now", return_value=start + timedelta(hours=1)):
             replay = self.client.post(endpoint, payload, content_type="application/json")
@@ -408,6 +412,53 @@ class PublishingTests(TestCase):
         self.assertEqual(calls, ["POST", "PUT"])
         self.assertEqual(post.status, "complete")
         self.assertEqual(post.url, "https://www.youtube.com/watch?v=video123")
+
+    def test_youtube_sends_saved_gaming_category_and_tags_and_keeps_comment_for_the_queue(self):
+        self.connect_fixture("youtube")
+        editor = reverse("edit_clip", args=[self.job.id, 0])
+        edits = {"title": "Minecraft run", "description": "The whole run in one clip."}
+        details = {"category_id": "20", "game_title": "Minecraft",
+                   "tags": " Speedrun, Minecraft, speedrun\nWorld record ",
+                   "pinned_comment": "Which route should I try next?"}
+        saved = self.client.post(editor, {**edits, "youtube": details}, content_type="application/json")
+        self.assertEqual(saved.status_code, 200, saved.content)
+        saved_details = saved.json()["clips"][0]["youtube"]
+        self.assertEqual(saved_details["tags"], ["Speedrun", "Minecraft", "World record"])
+        export = self.client.get(reverse("media", args=[self.job.id, 0, "text"]))
+        exported_text = b"".join(export.streaming_content).decode()
+        self.assertIn("YouTube category: Gaming", exported_text)
+        self.assertIn(details["pinned_comment"], exported_text)
+
+        queued = self.client.post(reverse("publish_posts"), self.payload(), content_type="application/json")
+        self.assertEqual(queued.status_code, 201, queued.content)
+        self.assertEqual(queued.json()["youtube"], saved_details)
+        self.client.post(editor, {**edits, "youtube": {}}, content_type="application/json")
+        uploads = []
+
+        def router(request):
+            if request.method == "POST":
+                uploads.append(json.loads(request.content))
+                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/test"})
+            return httpx.Response(201, json={"id": "gaming123"})
+
+        self.run_with(router)
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]["snippet"], {"title": "An Exact Title", "description": "The post caption",
+                                                "categoryId": "20", "tags": ["Speedrun", "Minecraft", "World record"]})
+        self.assertNotIn(details["pinned_comment"], json.dumps(uploads))
+        post = self.client.get(reverse("publish_posts")).json()["posts"][0]
+        self.assertEqual(post["youtube"], saved_details)
+        self.assertEqual(post["youtube_studio_url"], "https://studio.youtube.com/video/gaming123/edit")
+
+    def test_youtube_tag_budget_includes_game_even_when_it_is_not_entered_as_a_tag(self):
+        self.connect_fixture("youtube")
+        payload = self.payload()
+        payload["youtube"] = {"category_id": "20", "game_title": "Grand Theft Auto V",
+                              "tags": [letter * 98 for letter in "abcde"]}
+        response = self.client.post(reverse("publish_posts"), payload, content_type="application/json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("500 characters", response.json()["fields"]["youtube"][0]["message"])
+        self.assertFalse(Publication.objects.exists())
 
     def test_youtube_waits_for_processing_and_uploads_the_approved_jpg_without_resending_video(self):
         files = job_directory(self.job.id) / "files"

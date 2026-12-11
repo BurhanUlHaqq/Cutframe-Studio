@@ -2,7 +2,7 @@ from django.urls import include, path
 
 from downloads.urls import music_patterns
 
-from . import library, music_views, views
+from . import library, metadata_drafts, music_views, views
 
 urlpatterns = [
     path("api/health/", views.health, name="health"),
@@ -10,6 +10,9 @@ urlpatterns = [
     path("api/downloads/", include("downloads.urls")),
     path("api/session/", views.session, name="session"),
     path("api/preferences/", views.preferences, name="preferences"),
+    path("api/metadata-drafts/", metadata_drafts.drafts, name="metadata_drafts"),
+    path("api/metadata-drafts/<uuid:draft_id>/edit/", metadata_drafts.edit, name="edit_metadata_draft"),
+    path("api/metadata-drafts/<uuid:draft_id>/delete/", metadata_drafts.delete, name="delete_metadata_draft"),
     path("api/storage-settings/", views.storage_settings, name="storage_settings"),
     path("api/ai-settings/", views.ai_settings, name="ai_settings"),
     path("api/ai-settings/check/", views.ai_connection, name="ai_connection"),
@@ -36,6 +39,7 @@ urlpatterns = [
     path("api/jobs/<uuid:job_id>/cancel/", views.cancel_render, name="cancel_render"),
     path("api/jobs/<uuid:job_id>/skip-ai-covers/", views.skip_ai_covers, name="skip_ai_covers"),
     path("api/jobs/<uuid:job_id>/retry/", views.retry, name="retry"),
+    path("api/jobs/<uuid:job_id>/clips/bulk-text/", views.edit_clips, name="edit_clips"),
     path("api/jobs/<uuid:job_id>/clips/<int:index>/", views.edit_clip, name="edit_clip"),
     path("api/jobs/<uuid:job_id>/clips/<int:index>/description/", views.draft_description, name="draft_description"),
     path("api/jobs/<uuid:job_id>/clips/<int:index>/thumbnail/<str:action>/", views.edit_thumbnail, name="edit_thumbnail"),

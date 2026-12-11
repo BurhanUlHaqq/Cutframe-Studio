@@ -1,9 +1,11 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { CalendarClock, Send, X } from "lucide-react";
+import { CalendarClock, ExternalLink, Send, X } from "lucide-react";
 import { submit } from "../api";
+import { DraftPicker, draftSettingsUrl } from "../metadata-drafts";
 import { SelectField } from "../render-options";
+import YouTubeDetails, { youtubeDraft } from "../youtube-details";
 import MediaBrowser from "./media-browser";
 import { platforms } from "./platforms";
 
@@ -16,7 +18,7 @@ function targetKey(target) {
   return `${target.platform}:${target.id}`;
 }
 
-export default function BulkComposer({ jobs, loadError, onRetry, destinations, initialJob, onAccounts, onQueue, setParentBusy }) {
+export default function BulkComposer({ drafts, jobs, loadError, onRetry, destinations, initialJob, onAccounts, onQueue, setParentBusy }) {
   const field = useId();
   const [selection, setSelection] = useState({});
   const [targets, setTargets] = useState([]);
@@ -58,7 +60,7 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
       for (const { key, job, index, clip } of items) {
         if (next[key]) continue;
         next[key] = { job_id: job.id, clip_index: index, title: clip.title.slice(0, 100),
-                      caption: clip.description, original: clip.title, reel: job.studio_mode === "highlights" };
+                      caption: clip.description, original: clip.title, reel: job.studio_mode === "highlights", youtube: youtubeDraft(clip) };
       }
       return next;
     });
@@ -89,7 +91,10 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
       requestId.current ||= crypto.randomUUID();
       const result = await submit("publishing/posts/bulk/?summary=1", {
         request_id: requestId.current, confirm: true, highlight_reviewed: includesReels,
-        clips: chosen.map(([, { job_id, clip_index, title, caption }]) => ({ job_id, clip_index, title, caption })),
+        clips: chosen.map(([, row]) => ({
+          job_id: row.job_id, clip_index: row.clip_index, title: row.title, caption: row.caption,
+          youtube: youtube ? row.youtube : undefined,
+        })),
         destinations: pickedTargets.map(({ platform, id }) => ({ platform, account_id: id })),
         privacy: youtube ? options.privacy : "", made_for_kids: youtube ? options.made_for_kids : "",
         synthetic: options.synthetic, scheduled_at: validStart ? start.toISOString() : null, spacing_minutes: spacing,
@@ -151,7 +156,12 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
             </div>
           </div>
           {chosen.length > 0 && <div className="bulk-copy">
-            <h3>Post text</h3>
+            <div className="metadata-draft-toolbar">
+              <h3>Post text</h3>
+              <a className="metadata-drafts-link" href={draftSettingsUrl} target="_blank" rel="noreferrer">
+                Manage drafts <ExternalLink size={14} aria-hidden="true" />
+              </a>
+            </div>
             {pickedTargets.length > 1 && <small>Each video uses the same title and caption across its selected accounts.</small>}
             <ol>{chosen.map(([key, row], index) => (
               <li className="bulk-copy-row" key={key}>
@@ -161,11 +171,15 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
                   ) : spacing && index ? `${index * spacing} min after the first video` : "Send when ready"}</small></span></summary>
                   {row.reel && <a href={`/jobs/${row.job_id}`} target="_blank" rel="noreferrer">Review reel (new tab)</a>}
                   <label htmlFor={`${field}-${key}-title`}>Title</label>
+                  <DraftPicker field="title" drafts={drafts} onChoose={(title) => changeCopy(key, { title })} />
                   <div className="input-wrap"><input id={`${field}-${key}-title`} required maxLength={100} value={row.title}
                     onChange={(event) => changeCopy(key, { title: event.target.value })} /></div>
                   <label htmlFor={`${field}-${key}-caption`}>Description or caption</label>
+                  <DraftPicker field="description" drafts={drafts} onChoose={(caption) => changeCopy(key, { caption })} />
                   <textarea id={`${field}-${key}-caption`} rows={3} maxLength={captionLimit} value={row.caption}
                     onChange={(event) => changeCopy(key, { caption: event.target.value })} />
+                  {youtube && <YouTubeDetails value={row.youtube} drafts={drafts}
+                    onChange={(details) => changeCopy(key, { youtube: details })} />}
                 </details>
                 <button type="button" className="secondary-button bulk-remove" aria-label={`Remove ${row.original}`} onClick={() => remove(key)}>
                   <X size={16} aria-hidden="true" /></button>

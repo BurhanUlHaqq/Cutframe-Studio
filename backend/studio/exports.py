@@ -14,6 +14,8 @@ from shorts_generator.local.audio_mix import AudioMixError, export_audio_args
 from shorts_generator.local.thumbnails import write_thumbnail
 from shorts_generator.publication import description_with_hashtags
 
+from .youtube_metadata import CATEGORIES, upload_tags
+
 
 def job_directory(job_id):
     return settings.STUDIO_DATA_DIR / "jobs" / str(job_id)
@@ -58,6 +60,21 @@ def clip_text(clip):
         sections.append(clip["chapter_text"])
     if clip.get("music_credit"):
         sections.append(clip["music_credit"])
+    details = clip.get("youtube")
+    if details:
+        category = dict(CATEGORIES).get(details.get("category_id"))
+        tags = upload_tags(details)
+        lines = []
+        if category:
+            lines.append(f"YouTube category: {category}")
+        if details.get("game_title"):
+            lines.append(f"Game title: {details['game_title']}")
+        if tags:
+            lines.append("Video tags: " + ", ".join(tags))
+        if details.get("pinned_comment"):
+            lines.append("Pinned comment draft:\n" + details["pinned_comment"])
+        if lines:
+            sections.append("\n".join(lines))
     return ("\n\n".join(sections) + "\n").encode("utf-8")
 
 
@@ -215,6 +232,8 @@ def make_export(job, shorts, *, generate_cover=None, on_activity=None):
             metadata["music_credit"] = "\n".join(filter(None, [credit, audio.get("track_credit")]))
         if "chapters" in short:
             metadata.update(chapters=short["chapters"], chapter_text=short["chapter_text"])
+        if short.get("youtube"):
+            metadata["youtube"] = short["youtube"]
         if short.get("highlight_review"):
             metadata["highlight_review"] = short["highlight_review"]
         if short.get("description_context"):

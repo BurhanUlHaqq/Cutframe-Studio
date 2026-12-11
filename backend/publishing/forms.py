@@ -1,6 +1,8 @@
 from django import forms
 from django.utils import timezone
 
+from studio.youtube_metadata import YouTubeDetailsField
+
 from .config import origin
 from .models import Platform
 
@@ -45,12 +47,19 @@ class PostContentForm(forms.Form):
     clip_index = forms.IntegerField(min_value=0)
     title = forms.CharField(max_length=100)
     caption = forms.CharField(max_length=5000, required=False)
+    youtube = YouTubeDetailsField(required=False)
 
     def clean_title(self):
         title = self.cleaned_data["title"]
         if any(char in title for char in "<>\r\n"):
             raise forms.ValidationError("Enter a title on one line without angle brackets.")
         return title
+
+    def clean(self):
+        data = super().clean()
+        if data.get("youtube") is None:
+            data.pop("youtube", None)
+        return data
 
 
 class DestinationForm(forms.Form):

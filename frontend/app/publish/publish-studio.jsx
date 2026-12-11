@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Download, ExternalLink, Film, Layers, Link2, Music2, Send } from "lucide-react";
 import { api, submit } from "../api";
+import { DraftPicker, draftSettingsUrl, useMetadataDrafts } from "../metadata-drafts";
 import { SelectField } from "../render-options";
+import YouTubeDetails, { videoTagsText, youtubeDraft } from "../youtube-details";
 import BulkComposer from "./bulk-composer";
 import MediaBrowser, { videoDuration } from "./media-browser";
 import { platforms } from "./platforms";
@@ -41,6 +43,7 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
   const [connections, setConnections] = useState(null);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState(initialDraft);
+  const { drafts } = useMetadataDrafts(tab === "compose" || tab === "bulk");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -88,7 +91,8 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
       const requested = /^\d+$/.test(initialClip) ? Number(initialClip) : 0;
       const index = match.clips[requested] ? requested : 0;
       setSelected(`${match.id}:${index}`);
-      setDraft((previous) => ({ ...previous, title: match.clips[index].title, caption: match.clips[index].description }));
+      const clip = match.clips[index];
+      setDraft((previous) => ({ ...previous, title: clip.title, caption: clip.description, youtube: youtubeDraft(clip) }));
     }
     loadClips().catch((failure) => { if (!controller.signal.aborted) setJobsError(errorText(failure)); });
     return () => controller.abort();
@@ -178,10 +182,10 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
     const [id, index] = key.split(":");
     const choice = jobs.find((entry) => entry.id === id)?.clips[Number(index)];
     if (!choice) return;
-    if (selected) postText.current.set(selected, { title: draft.title, caption: draft.caption });
+    if (selected) postText.current.set(selected, { title: draft.title, caption: draft.caption, youtube: draft.youtube });
     setSelected(key);
     setMessage("");
-    change(postText.current.get(key) || { title: choice.title || "", caption: choice.description || "" });
+    change(postText.current.get(key) || { title: choice.title || "", caption: choice.description || "", youtube: youtubeDraft(choice) });
   }
 
   async function copy(text) {
@@ -214,6 +218,7 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
       await submit("publishing/posts/", {
         request_id: requestId.current, job_id: jobId, clip_index: Number(clipIndex),
         platform: destination.platform, account_id: destination.id, title: draft.title, caption: draft.caption,
+        youtube: youtube ? draft.youtube : undefined,
         privacy: youtube ? draft.privacy : "", made_for_kids: youtube ? draft.made_for_kids : "",
         synthetic: draft.synthetic, scheduled_at: draft.scheduled ? new Date(draft.scheduled).toISOString() : null,
         confirm: true, highlight_reviewed: reel,
@@ -248,7 +253,7 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
       </div>
       {error && <p className="field-error publish-notice" role="alert">{error}</p>}
       {message && <p className="settings-saved publish-notice" role="status"><Check size={17} aria-hidden="true" />{message}</p>}
-      {tab === "bulk" && <BulkComposer jobs={jobs} loadError={jobsError} onRetry={retryVideos} destinations={destinations} initialJob={initialJob}
+      {tab === "bulk" && <BulkComposer drafts={drafts} jobs={jobs} loadError={jobsError} onRetry={retryVideos} destinations={destinations} initialJob={initialJob}
         onAccounts={() => show("accounts")} onQueue={queueBulk} setParentBusy={(active) => setBusy(active ? "bulk" : "")} />}
       {tab === "accounts" && (
         <section className="publish-accounts" aria-label="Publishing accounts">
@@ -336,6 +341,9 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
           {tab === "compose" && <form className="panel settings-panel publish-form" onSubmit={queue}>
             <div className="panel-heading">
               <span className="heading-icon"><Send size={20} aria-hidden="true" /></span><h2>Post details</h2>
+              <a className="metadata-drafts-link" href={draftSettingsUrl} target="_blank" rel="noreferrer">
+                Manage drafts <ExternalLink size={14} aria-hidden="true" />
+              </a>
             </div>
             {!destinations.length && <div className="publish-connect-hint">
               <p>Connect an account to send videos directly from Cutframe.</p>
@@ -345,16 +353,20 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
               <legend className="sr-only">Post details</legend>
               <div className="publish-copy-fields">
                 <div><label htmlFor="publish-title-field">{youtube ? "YouTube title" : "Title"}</label>
+                  <DraftPicker field="title" drafts={drafts} onChoose={(title) => change({ title })} />
                   <div className="input-wrap"><input id="publish-title-field" required maxLength={100} value={draft.title}
                     onChange={(event) => change({ title: event.target.value })} /></div>
                 </div>
                 <div><label htmlFor="publish-caption">{youtube ? "Description" : "Caption"}</label>
+                  <DraftPicker field="description" drafts={drafts} onChoose={(caption) => change({ caption })} />
                   <textarea id="publish-caption" value={draft.caption} rows={4} maxLength={instagram ? 2200 : 5000}
                     onChange={(event) => change({ caption: event.target.value })} />
                   {tiktok && <small>Copy this caption into TikTok when you finish the inbox draft.</small>}
                   {youtube && clip?.chapter_text && <small>Eligible chapter timestamps will be appended to the YouTube description.</small>}
                   {youtube && reel && clip.end_time > 900 && <small>YouTube requires channel verification for uploads longer than 15 minutes.</small>}
                 </div>
+                {clip && (!destination || youtube) && <YouTubeDetails value={draft.youtube} drafts={drafts}
+                  onChange={(details) => change({ youtube: details })} />}
               </div>
               <div className="publish-delivery-fields">
                 <div><label htmlFor="publish-to">Destination</label>
@@ -424,6 +436,14 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
             ))}<button type="button" className="secondary-button" onClick={() => show("tiktok")}>
               TikTok Studio <ChevronRight size={16} aria-hidden="true" />
             </button></div>
+            {clip && draft.youtube && <div className="publish-buttons youtube-manual-actions">
+              {videoTagsText(draft.youtube.tags).trim() && <button type="button" className="secondary-button"
+                onClick={() => copy(videoTagsText(draft.youtube.tags))}>Copy video tags</button>}
+              {draft.youtube.category_id === "20" && draft.youtube.game_title.trim() && <button type="button"
+                className="secondary-button" onClick={() => copy(draft.youtube.game_title)}>Copy game title</button>}
+              {draft.youtube.pinned_comment.trim() && <button type="button" className="secondary-button"
+                onClick={() => copy(draft.youtube.pinned_comment)}>Copy pinned comment</button>}
+            </div>}
           </details>}
         </div>
       )}
@@ -463,6 +483,14 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
                     onClick={() => showQueue(post.batch_id)}>View batch</button>}
                   {post.job_id && <Link className="secondary-button" href={`/jobs/${post.job_id}`}>View clip</Link>}
                   {post.url && <a className="secondary-button" href={post.url} target="_blank" rel="noreferrer">Open post <ExternalLink size={14} aria-hidden="true" /></a>}
+                  {post.youtube_studio_url && post.youtube?.game_title && <>
+                    <button className="secondary-button" type="button" onClick={() => copy(post.youtube.game_title)}>Copy game title</button>
+                    <a className="secondary-button" href={post.youtube_studio_url} target="_blank" rel="noreferrer">
+                      Edit in YouTube Studio <ExternalLink size={14} aria-hidden="true" />
+                    </a>
+                  </>}
+                  {post.youtube_studio_url && post.youtube?.pinned_comment &&
+                    <button className="secondary-button" type="button" onClick={() => copy(post.youtube.pinned_comment)}>Copy pinned comment</button>}
                   {post.can_apply_thumbnail && <button type="button" className="secondary-button" disabled={Boolean(busy)}
                     onClick={() => perform("thumbnail", async () => {
                       await submit(`publishing/posts/${post.id}/thumbnail/`, {});

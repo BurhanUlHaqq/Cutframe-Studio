@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Check, RotateCcw, Save } from "lucide-react";
 import { usePreferences } from "../preferences";
 import RenderOptions, { HighlightOptions, SelectField, studioModes } from "../render-options";
+import MetadataDraftSettings from "./metadata-draft-settings";
 import ModelSettings from "./model-settings";
 import PublishingSettings from "./publishing-settings";
 import StorageSettings from "./storage-settings";
@@ -92,7 +93,7 @@ function PreferencesPanel({ section, description, children }) {
 export default function SettingsForm() {
   const active = useSettingsSection();
   const [visited, setVisited] = useState(() => new Set([active]));
-  const { render, models, publishing, storage, appearance } = settingsSections;
+  const { render, models, publishing, drafts, storage, appearance } = settingsSections;
   const opened = (section) => active === section || visited.has(section);
 
   useEffect(() => {
@@ -135,6 +136,9 @@ export default function SettingsForm() {
       </div>}
       {opened(publishing) && <div hidden={active !== publishing}>
         <PublishingSettings />
+      </div>}
+      {opened(drafts) && <div hidden={active !== drafts}>
+        <MetadataDraftSettings />
       </div>}
       {opened(storage) && <div hidden={active !== storage}>
         <StorageSettings />

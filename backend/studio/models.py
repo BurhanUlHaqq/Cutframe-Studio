@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.db.models.functions import Lower
 
 from shorts_generator.edit_styles import STYLES
 
@@ -72,6 +73,7 @@ class WorkspaceAISettings(models.Model):
     config = models.JSONField(default=dict)
     description_model = models.CharField(max_length=200, blank=True, default="")
     description_automatic = models.BooleanField(default=False)
+    publication_metadata_automatic = models.BooleanField(default=False, db_default=False)
     description_connection = models.JSONField(default=dict, blank=True)
 
 
@@ -84,6 +86,28 @@ class InstallationSettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     ai = models.JSONField(default=dict)
     max_upload_bytes = models.PositiveBigIntegerField(null=True, blank=True)
+
+
+class MetadataDraft(models.Model):
+    class Field(models.TextChoices):
+        TITLE = "title", "Title"
+        DESCRIPTION = "description", "Description"
+        TAGS = "tags", "Video tags"
+        PINNED_COMMENT = "pinned_comment", "Pinned comment"
+        CATEGORY = "category_id", "YouTube category"
+        GAME = "game_title", "Game title"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.UUIDField()
+    field = models.CharField(max_length=16, choices=Field)
+    name = models.CharField(max_length=80)
+    value = models.TextField()
+
+    class Meta:
+        ordering = ["field", Lower("name"), "id"]
+        constraints = [
+            models.UniqueConstraint("owner", "field", Lower("name"), name="unique_metadata_draft_name"),
+        ]
 
 
 class Job(models.Model):

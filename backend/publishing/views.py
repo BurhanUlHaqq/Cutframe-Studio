@@ -37,14 +37,16 @@ def fail(message, status=400):
 
 
 def publication_data(post):
+    video_id = youtube_video_id(post.url) if post.platform == Platform.YOUTUBE else None
     return {
         "id": post.id, "job_id": post.job_id, "clip_index": post.clip_index, "platform": post.platform, "batch_id": post.batch_id,
         "account": post.account_label, "title": post.options["title"], "caption": post.options["caption"],
         "status": post.status, "progress": post.progress,
         "scheduled_at": post.scheduled_at, "started_at": post.started_at, "message": post.message, "url": post.url,
         "thumbnail_state": post.options.get("thumbnail_state", ""),
-        "can_apply_thumbnail": (bool(post.job_id) and post.platform == Platform.YOUTUBE and post.status == Status.COMPLETE
-                                and bool(youtube_video_id(post.url))),
+        "youtube": post.options.get("youtube") if post.platform == Platform.YOUTUBE else None,
+        "youtube_studio_url": f"https://studio.youtube.com/video/{video_id}/edit" if video_id else "",
+        "can_apply_thumbnail": bool(post.job_id and video_id and post.status == Status.COMPLETE),
     }
 
 

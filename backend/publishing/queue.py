@@ -60,6 +60,9 @@ def prepare_post(job, fields, account, send_time):
 
     options = {name: fields[name] for name in ("title", "caption", "privacy", "made_for_kids", "synthetic")}
     if platform == Platform.YOUTUBE:
+        youtube = fields.get("youtube", clip.get("youtube"))
+        if youtube:
+            options["youtube"] = youtube
         chapters = clip.get("chapter_text")
         if chapters and not options["caption"].endswith(chapters):
             options["caption"] = "\n\n".join(filter(None, (options["caption"], chapters)))
