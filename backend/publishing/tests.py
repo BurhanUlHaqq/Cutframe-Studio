@@ -286,6 +286,32 @@ class PublishingTests(TestCase):
         self.assertTrue(all(row["batch_id"] == result.json()["batch_id"] for row in page["posts"]))
         self.assertEqual(Client().get(reverse("publish_posts"), {"batch": result.json()["batch_id"], "page": 2}).status_code, 404)
 
+    def test_bulk_selects_over_fifty_clips_and_queues_over_one_hundred_fifty_deliveries(self):
+        for platform in ("youtube", "instagram"):
+            self.connect_fixture(platform)
+        payload = self.bulk_payload("youtube", "instagram")
+        for index in range(2, 76):
+            name = f"clip-{index + 1:02d}"
+            title = f"Clip {index + 1}"
+            self.job.clips.append({"name": name, "title": title, "duration_seconds": 30})
+            (job_directory(self.job.id) / "files" / f"{name}.mp4").write_bytes(b"video")
+            payload["clips"].append({"job_id": str(self.job.id), "clip_index": index, "title": title})
+        self.job.save(update_fields=["clips"])
+
+        endpoint = reverse("publish_bulk_posts")
+        url = endpoint + "?summary=1"
+        response = self.client.post(url, payload, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json(), {"batch_id": payload["request_id"], "post_count": 152})
+        self.assertEqual(self.client.post(url, payload, content_type="application/json").status_code, 200)
+        self.assertEqual(Publication.objects.count(), 152)
+        history = reverse("publish_posts")
+        all_posts = self.client.get(history, {"batch": payload["request_id"]}).json()["posts"]
+        self.assertEqual(len(all_posts), 152)
+        last_page = self.client.get(history, {"batch": payload["request_id"], "page": 8}).json()
+        self.assertEqual(last_page["pagination"]["total"], 152)
+        self.assertEqual(len(last_page["posts"]), 12)
+
     def test_queue_pagination_reaches_older_posts_and_keeps_workspace_isolation(self):
         now = timezone.now()
         records = [Publication(

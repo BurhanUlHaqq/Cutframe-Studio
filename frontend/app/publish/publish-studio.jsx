@@ -229,7 +229,7 @@ export default function PublishStudio({ initialJob, initialClip, initialMode, in
   function queueBulk(result, scheduled) {
     showQueue(result.batch_id);
     setTab("schedule");
-    const count = result.posts.length;
+    const count = result.post_count ?? result.posts.length;
     setMessage(`${count} ${count === 1 ? "post" : "posts"} ${scheduled ? "scheduled" : "queued for transfer"}.`);
   }
 

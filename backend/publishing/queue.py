@@ -125,7 +125,7 @@ def queue_batch(owner, data):
                     except QueueError as exc:
                         raise QueueError(f"{clip['title']} · {Platform(target['platform']).label}. {exc}") from exc
                     pending.append(Publication(batch=batch, **fields))
-            posts = Publication.objects.bulk_create(pending)
+            posts = Publication.objects.bulk_create(pending, batch_size=500)
             return batch, posts, True
     except Timeout as exc:
         raise QueueError("A selected render is in use. Try submitting the batch again in a moment.", 409) from exc

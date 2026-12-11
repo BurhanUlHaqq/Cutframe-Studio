@@ -19,7 +19,7 @@ from studio.models import Job
 from studio.views import ensure_owner, form_data
 
 from .config import PublishError, client_config, publishing_settings, seal
-from .forms import (MAX_BATCH_POSTS, BulkPublishForm, FinishForm, InstagramAppForm, NetworkSettingsForm,
+from .forms import (BulkPublishForm, FinishForm, InstagramAppForm, NetworkSettingsForm,
                     PlatformAppForm, PublishForm)
 from .models import Authorization, Connection, Platform, Publication, PublicationBatch, PublishingSettings
 from .oauth import authorize_url, exchange, state_digest
@@ -28,7 +28,7 @@ from .thumbnails import cover_options, youtube_video_id
 
 
 Status = Publication.Status
-BULK_BODY_LIMIT = 2 * 1024**2
+BULK_BODY_LIMIT = 8 * 1024**2
 QUEUE_PAGE_SIZE = 20
 
 
@@ -256,8 +256,8 @@ def posts(request):
                 "start": page.start_index(), "end": page.end_index(),
             }})
         # Preserve the existing feed for consumers that do not request a page.
-        limit = MAX_BATCH_POSTS if batch_id else 100
-        return JsonResponse({"posts": [publication_data(post) for post in history[:limit]]})
+        rows = history if batch_id else history[:100]
+        return JsonResponse({"posts": [publication_data(post) for post in rows]})
     data, error = form_data(request, PublishForm)
     if error is not None:
         return error
@@ -310,7 +310,12 @@ def bulk_posts(request):
         batch, queued, created = queue_batch(owner, form.cleaned_data)
     except QueueError as exc:
         return fail(str(exc), status=exc.status)
-    return JsonResponse({"batch_id": batch.id, "posts": [publication_data(post) for post in queued]}, status=201 if created else 200)
+    payload = {"batch_id": batch.id}
+    if request.GET.get("summary") == "1":
+        payload["post_count"] = len(queued)
+    else:
+        payload["posts"] = [publication_data(post) for post in queued]
+    return JsonResponse(payload, status=201 if created else 200)
 
 
 @require_POST

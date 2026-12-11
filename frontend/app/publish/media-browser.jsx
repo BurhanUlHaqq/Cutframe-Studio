@@ -37,7 +37,7 @@ function moveFocus(event) {
 }
 
 export default function MediaBrowser({ jobs, loadError, onRetry, initialJob, selected, onPick, checked, onToggle,
-  onSelectShown, onClear, limit = 0, disabled }) {
+  onSelectClips, onClear, disabled }) {
   const field = useId();
   const searchField = useRef(null);
   const [renderId, setRenderId] = useState(initialJob || "");
@@ -51,10 +51,11 @@ export default function MediaBrowser({ jobs, loadError, onRetry, initialJob, sel
   }).filter(({ clips }) => clips.length), [jobs, search]);
   const all = bulk && renderId === "all" && renders.length > 1;
   const active = renders.find(({ job }) => job.id === renderId) || renders[0];
-  const shown = all ? renders.flatMap(({ clips }) => clips) : active?.clips || [];
+  const matching = bulk ? renders.flatMap(({ clips }) => clips) : [];
+  const shown = all ? matching : active?.clips || [];
   const selectedCount = bulk ? Object.keys(checked).length : 0;
-  const choices = bulk ? shown.filter(({ key }) => !checked[key]) : [];
-  const room = limit - selectedCount;
+  const remaining = bulk ? matching.filter(({ key }) => !checked[key]) : [];
+  const remainingShown = bulk ? shown.filter(({ key }) => !checked[key]) : [];
 
   function clearSearch() {
     setQuery("");
@@ -86,8 +87,10 @@ export default function MediaBrowser({ jobs, loadError, onRetry, initialJob, sel
         </div>
         {bulk && <div className="media-browser-tools">
           <span role="status">{selectedCount} selected</span>
-          <button type="button" onClick={() => onSelectShown(choices)} disabled={disabled || !choices.length || room <= 0}>
-            {room > 0 && choices.length > room ? `Select first ${room}` : "Select shown"}
+          {!all && renders.length > 1 && <button type="button" onClick={() => onSelectClips(remainingShown)}
+            disabled={disabled || !remainingShown.length}>Select shown</button>}
+          <button type="button" onClick={() => onSelectClips(remaining)} disabled={disabled || !remaining.length}>
+            {search ? "Select all matches" : "Select all clips"}
           </button>
           {selectedCount > 0 && <button type="button" onClick={onClear} disabled={disabled}>Clear selection</button>}
         </div>}
@@ -133,7 +136,7 @@ export default function MediaBrowser({ jobs, loadError, onRetry, initialJob, sel
                 </>;
                 return <li key={key}>{bulk ? (
                   <label className="media-browser-row media-clip-row" data-current={current}>
-                    <input type="checkbox" aria-label={`Select ${clip.title}`} checked={current} disabled={disabled || (!current && room <= 0)}
+                    <input type="checkbox" aria-label={`Select ${clip.title}`} checked={current} disabled={disabled}
                       onChange={(event) => onToggle({ key, clip, job, index }, event.target.checked)} />{content}
                   </label>
                 ) : (

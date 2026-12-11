@@ -945,7 +945,7 @@ label.media-clip-row:has(input:not(:disabled)) { cursor: pointer; }
 .bulk-target small { font-weight: 450; }
 .bulk-target svg { color: var(--accent-ink); flex-shrink: 0; }
 .bulk-copy h3 { font-size: .9rem; margin-bottom: 6px; }
-.bulk-copy ol { list-style: none; margin: 0; padding: 0; }
+.bulk-copy ol { list-style: none; margin: 0; padding: 0; max-block-size: min(48vh, 480px); overflow: auto; scrollbar-gutter: stable; }
 .bulk-copy-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: start; padding: 6px 0; border-top: 1px solid var(--hairline); }
 .bulk-copy-row summary { cursor: pointer; padding: 5px 2px; font-size: .9rem; }
 .bulk-copy-row summary span { display: inline-block; width: calc(100% - 17px); vertical-align: top; }

@@ -7,8 +7,6 @@ import { SelectField } from "../render-options";
 import MediaBrowser from "./media-browser";
 import { platforms } from "./platforms";
 
-const clipLimit = 50;
-const batchLimit = 150;
 const initialOptions = { privacy: "private", made_for_kids: "", synthetic: false, start: "", spacing: "0", confirm: false };
 const visibilities = [["private", "Private"], ["unlisted", "Unlisted"], ["public", "Public"]];
 const audiences = [["", "Choose audience"], ["false", "No"], ["true", "Yes"]];
@@ -31,7 +29,6 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
   const includesReels = chosen.some(([, row]) => row.reel);
   const pickedTargets = destinations.filter((target) => targets.includes(targetKey(target)));
   const postCount = pickedTargets.length * chosen.length;
-  const maxClips = Math.min(clipLimit, Math.floor(batchLimit / Math.max(1, pickedTargets.length)));
   const youtube = pickedTargets.some((target) => target.platform === "youtube");
   const tiktok = pickedTargets.some((target) => target.platform === "tiktok");
   const instagram = pickedTargets.some((target) => target.platform === "instagram");
@@ -40,8 +37,7 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
   const captionLimit = instagram ? 2200 : 5000;
   const start = options.start && new Date(options.start);
   const validStart = start && Number.isFinite(start.getTime());
-  const issue = (postCount > batchLimit && `Choose up to ${batchLimit} posts per batch. Each destination counts separately.`) ||
-    (tiktokLimited && "Choose up to five TikTok drafts per 24 hours. Extend the send gap or select fewer clips.");
+  const issue = tiktokLimited && "Choose up to five TikTok drafts per 24 hours. Extend the send gap or select fewer clips.";
 
   function markChanged() {
     requestId.current = null;
@@ -55,14 +51,17 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
   }
 
   function add(items) {
-    if (!items.length || chosen.length >= maxClips) return;
+    if (!items.length) return;
     markChanged();
-    const next = { ...selection };
-    for (const { key, job, index, clip } of items.slice(0, maxClips - chosen.length)) {
-      next[key] = { job_id: job.id, clip_index: index, title: clip.title.slice(0, 100),
-                    caption: clip.description, original: clip.title, reel: job.studio_mode === "highlights" };
-    }
-    setSelection(next);
+    setSelection((current) => {
+      const next = { ...current };
+      for (const { key, job, index, clip } of items) {
+        if (next[key]) continue;
+        next[key] = { job_id: job.id, clip_index: index, title: clip.title.slice(0, 100),
+                      caption: clip.description, original: clip.title, reel: job.studio_mode === "highlights" };
+      }
+      return next;
+    });
   }
 
   function remove(key) {
@@ -88,7 +87,7 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
     setError("");
     try {
       requestId.current ||= crypto.randomUUID();
-      const result = await submit("publishing/posts/bulk/", {
+      const result = await submit("publishing/posts/bulk/?summary=1", {
         request_id: requestId.current, confirm: true, highlight_reviewed: includesReels,
         clips: chosen.map(([, { job_id, clip_index, title, caption }]) => ({ job_id, clip_index, title, caption })),
         destinations: pickedTargets.map(({ platform, id }) => ({ platform, account_id: id })),
@@ -107,8 +106,8 @@ export default function BulkComposer({ jobs, loadError, onRetry, destinations, i
   return (
     <form className="publish-bulk-grid" onSubmit={queue}>
       <MediaBrowser jobs={jobs} loadError={loadError} onRetry={onRetry} initialJob={initialJob} checked={selection}
-        disabled={busy} limit={maxClips} onToggle={(item, checked) => checked ? add([item]) : remove(item.key)}
-        onSelectShown={add} onClear={() => { markChanged(); setSelection({}); }} />
+        disabled={busy} onToggle={(item, checked) => checked ? add([item]) : remove(item.key)}
+        onSelectClips={add} onClear={() => { markChanged(); setSelection({}); }} />
 
       <section className="panel settings-panel" aria-labelledby={`${field}-review`}>
         <div className="panel-heading">

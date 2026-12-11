@@ -40,10 +40,6 @@ class InstagramAppForm(PlatformAppForm):
     meta_api_version = forms.RegexField(r"^v[0-9]+\.[0-9]+$", max_length=12)
 
 
-MAX_BATCH_CLIPS = 50
-MAX_BATCH_POSTS = 150
-
-
 class PostContentForm(forms.Form):
     job_id = forms.UUIDField()
     clip_index = forms.IntegerField(min_value=0)
@@ -100,15 +96,15 @@ class BulkPublishForm(PublishOptionsForm):
     spacing_minutes = forms.IntegerField(min_value=0, max_value=10080, required=False)
 
     def clean_clips(self):
-        return self._rows("clips", PostContentForm, ("job_id", "clip_index"), "Clip", MAX_BATCH_CLIPS)
+        return self._rows("clips", PostContentForm, ("job_id", "clip_index"), "Clip")
 
     def clean_destinations(self):
-        return self._rows("destinations", DestinationForm, ("platform", "account_id"), "Destination", MAX_BATCH_POSTS)
+        return self._rows("destinations", DestinationForm, ("platform", "account_id"), "Destination")
 
-    def _rows(self, field, form_class, identifier, label, limit):
+    def _rows(self, field, form_class, identifier, label):
         rows = self.cleaned_data[field]
-        if not isinstance(rows, list) or not 1 <= len(rows) <= limit:
-            raise forms.ValidationError(f"Choose between 1 and {limit} {field}.")
+        if not isinstance(rows, list) or not rows:
+            raise forms.ValidationError(f"Choose at least one {label.lower()}.")
         cleaned, seen = [], set()
         for index, fields in enumerate(rows, 1):
             if not isinstance(fields, dict):
@@ -127,8 +123,6 @@ class BulkPublishForm(PublishOptionsForm):
     def clean(self):
         data = super().clean()
         clips, destinations = data.get("clips", []), data.get("destinations", [])
-        if len(clips) * len(destinations) > MAX_BATCH_POSTS:
-            self.add_error(None, f"Choose up to {MAX_BATCH_POSTS} total posts per batch, counting each destination separately.")
         if any(row["platform"] == Platform.YOUTUBE for row in destinations):
             if not data.get("privacy"):
                 self.add_error("privacy", "Choose the visibility for YouTube videos.")
